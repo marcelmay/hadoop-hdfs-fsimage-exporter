@@ -11,7 +11,7 @@
 # > docker build -t example-fsimage-exporter -f Dockerfile .
 # > docker run -it -p 9709:9709 -v $PWD/src/test/resources:/fsimage-location:ro example-fsimage-exporter
 #
-FROM azul-zulu:21.52-21.0.12-jre-headless-debian13
+FROM azul-zulu:21.54-21.0.13.1-jre-headless-debian13
 
 LABEL org.opencontainers.image.title="Hadoop HDFS FSImage Exporter" \
       org.opencontainers.image.description="Prometheus exporter for Hadoop HDFS FSImage snapshots" \
