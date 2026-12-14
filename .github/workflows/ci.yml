@@ -1,6 +1,8 @@
 name: ci
 on:
   push:
+    branches:
+      - master
     paths-ignore:
       - "**/*.md"
       - ".github/dependabot.yml"
@@ -9,16 +11,23 @@ on:
       - "**/*.md"
       - ".github/dependabot.yml"
   workflow_dispatch: # Manual trigger
+
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         java: [ '17', '21' ]
-    name: Java ${{ matrix.Java }}
+    name: Java ${{ matrix.java }}
     steps:
       - uses: actions/checkout@v7
       - name: Set-up Java
@@ -29,4 +38,4 @@ jobs:
           cache: 'maven'
       - name: Build with Maven
         # See https://maven.apache.org/ref/current/maven-embedder/cli.html
-        run: ./mvnw --batch-mode -V --fail-at-end --errors install
+        run: ./mvnw --batch-mode -V --fail-at-end --errors verify
