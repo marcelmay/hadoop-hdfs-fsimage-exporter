@@ -401,6 +401,11 @@
                                     <name>${image.name}</name>
                                     <build>
                                         <contextDir>${basedir}</contextDir>
+                                        <args>
+                                            <JAR_FILE>target/${project.build.finalName}.jar</JAR_FILE>
+                                            <APP_VERSION>${project.version}</APP_VERSION>
+                                            <VCS_REF>${buildNumber}</VCS_REF>
+                                        </args>
                                         <tags>
                                             <tag>latest</tag>
                                             <tag>${project.version}</tag>
@@ -417,7 +422,7 @@
                                             <port>9709:9709</port>
                                         </ports>
                                         <volumes>
-                                            <bind>${basedir}/src/test/resources:/fsimage-location</bind>
+                                            <bind>${basedir}/src/test/resources:/fsimage-location:ro</bind>
                                         </volumes>
                                     </run>
                                 </image>

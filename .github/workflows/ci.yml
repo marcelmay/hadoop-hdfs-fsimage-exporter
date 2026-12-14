@@ -39,3 +39,77 @@ jobs:
       - name: Build with Maven
         # See https://maven.apache.org/ref/current/maven-embedder/cli.html
         run: ./mvnw --batch-mode -V --fail-at-end --errors verify
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: Docker image
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+          ignore: DL3008
+      - name: Set-up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+          cache: 'maven'
+      - name: Package JAR
+        run: ./mvnw --batch-mode -V --fail-at-end --errors package -DskipTests
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: |
+            VCS_REF=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Load native Docker image for testing
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: fsimage-exporter:ci
+          build-args: |
+            VCS_REF=${{ github.sha }}
+          cache-from: type=gha
+      - name: Smoke test Docker image
+        run: |
+          set -euo pipefail
+          container_id=$(docker run -d -p 127.0.0.1:9709:9709 \
+            -v "$PWD/src/test/resources:/fsimage-location:ro" \
+            fsimage-exporter:ci)
+          trap 'docker logs "$container_id" || true; docker rm -f "$container_id" >/dev/null || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9709/ >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:9709/ >/dev/null
+          metrics=$(curl -fsS http://127.0.0.1:9709/metrics)
+          grep -q 'fsimage_exporter_build_info{' <<< "$metrics"
+          grep -q 'fsimage_dirs 14.0' <<< "$metrics"
+          grep -q 'fsimage_fsize_count 16.0' <<< "$metrics"
+          grep -q 'fsimage_scrape_errors_total 0.0' <<< "$metrics"
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: fsimage-exporter:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
