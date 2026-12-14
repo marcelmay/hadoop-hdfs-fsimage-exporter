@@ -1,0 +1,6 @@
+*
+!fsimage-docker.yml
+!docker-entrypoint.sh
+!target/fsimage-exporter-*.jar
+target/*-sources.jar
+target/*-javadoc.jar

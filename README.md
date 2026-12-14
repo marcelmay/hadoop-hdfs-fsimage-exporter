@@ -67,8 +67,8 @@ You can run the docker image via maven, too:
 Or directly using docker command line
 
 ```
-docker run -i -t -p 9709:9709 -v $PWD/src/test/resources:/fsimage-location \
-           -e "JAVA_OPTS=-server -XX:+UseG1GC -Xmx1024m" \
+docker run -i -t -p 9709:9709 -v $PWD/src/test/resources:/fsimage-location:ro \
+           -e "JAVA_OPTS=-Xmx1024m" \
            marcelmay/hadoop-hdfs-fsimage-exporter
 ```
 
