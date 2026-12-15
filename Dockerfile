@@ -29,9 +29,11 @@ ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 ENV FSIMAGE_EXPORTER_OPTS="0.0.0.0 9709 $APP_HOME/fsimage-exporter-config.yml"
 ENV APP_HOME=$APP_HOME
 
-# Install dumb-init
+# Update distribution packages and install dumb-init
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dumb-init \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
