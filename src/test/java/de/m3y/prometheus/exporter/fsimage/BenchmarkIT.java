@@ -56,7 +56,12 @@ public class BenchmarkIT {
 
         @TearDown
         public void tearDown() {
-            server.stop();
+            if (client != null) {
+                client.close();
+            }
+            if (server != null) {
+                server.stop();
+            }
         }
     }
 

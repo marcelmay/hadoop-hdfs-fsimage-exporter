@@ -8,7 +8,7 @@ Prometheus exporter that parses Hadoop HDFS FSImage snapshots offline (via `de.m
 
 ## Tech Stack & Requirements
 
-- **Language**: Java 17 (`source`/`target` 17 in `pom.xml`, compiled with `-Xlint:all`; CI runs on Zulu JDK 17 and 21).
+- **Language**: Java 21 (`release` 21 in `pom.xml`, enforced via `maven-enforcer-plugin`, compiled with `-Xlint:all`; CI runs on Zulu JDK 21 and 25).
 - **Build**: Maven 3.9+ via wrapper `./mvnw` (enforced by `maven-enforcer-plugin`).
 - **Core Libraries**: `hfsa-lib`, Prometheus `simpleclient` / `simpleclient_httpserver` / `simpleclient_hotspot`, SnakeYAML, SLF4J + `slf4j-reload4j`.
 - **Testing**: JUnit 4, AssertJ, `de.m3y.prometheus.assertj:assertj-prometheus`, JDK `HttpClient` (integration tests), JMH (`BenchmarkIT`).

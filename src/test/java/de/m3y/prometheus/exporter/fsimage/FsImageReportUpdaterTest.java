@@ -20,8 +20,7 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
 
-        ExecutorService executorService = Executors.newSingleThreadExecutor();
-        try {
+        try (ExecutorService executorService = Executors.newSingleThreadExecutor()) {
             final Future<FsImageReporter.Report> submit = executorService.submit(fsImageReportUpdater::getFsImageReport);
             assertThat(submit.isDone()).isFalse();
 
@@ -36,8 +35,6 @@ public class FsImageReportUpdaterTest {
             List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
             fsImageReportUpdater.collectFsImageSamples(mfs);
             assertThat(mfs).hasSize(20);
-        } finally {
-            executorService.shutdownNow();
         }
     }
 }
