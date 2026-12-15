@@ -106,7 +106,7 @@ jobs:
           grep -q 'fsimage_fsize_count 16.0' <<< "$metrics"
           grep -q 'fsimage_scrape_errors_total 0.0' <<< "$metrics"
       - name: Scan Docker image with Trivy
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # v0.36.0
         with:
           image-ref: fsimage-exporter:ci
           format: table
