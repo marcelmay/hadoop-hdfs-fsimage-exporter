@@ -57,4 +57,24 @@ public class FsImageReporterTest {
                 .hasSize(1)
                 .contains("/test3/foo/bar");
     }
+
+    @Test
+    public void testExpandPathsIgnoresFiles() throws IOException {
+        final FsImageData fsImageData;
+        try (RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r")) {
+            fsImageData = new FsImageLoader.Builder()
+                    .build()
+                    .load(file);
+        }
+
+        Set<String> paths = FsImageReporter.expandPaths(fsImageData,
+                Set.of("/test_2KiB.img", "/datalake/asset2/test_1KiB.img", "/datalake/asset2/test_1KiB.img/sub"));
+        assertThat(paths).isEmpty();
+
+        Config config = new Config();
+        config.setPaths(Set.of("/datalake/asset2/test_1KiB.img", "/datalake/asset2"));
+        FsImageReporter.Report report = FsImageReporter.computeStatsReport(fsImageData, config);
+        assertThat(report.pathStats).containsOnlyKeys("/datalake/asset2");
+        assertThat(report.pathStats.get("/datalake/asset2").sumDirectories.longValue()).isZero();
+    }
 }
