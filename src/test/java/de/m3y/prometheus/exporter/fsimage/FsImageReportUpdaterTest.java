@@ -21,19 +21,23 @@ public class FsImageReportUpdaterTest {
         FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
 
         ExecutorService executorService = Executors.newSingleThreadExecutor();
-        final Future<FsImageReporter.Report> submit = executorService.submit(fsImageReportUpdater::getFsImageReport);
-        assertThat(submit.isDone()).isFalse();
+        try {
+            final Future<FsImageReporter.Report> submit = executorService.submit(fsImageReportUpdater::getFsImageReport);
+            assertThat(submit.isDone()).isFalse();
 
-        // Trigger report generation
-        final File fsImageFile = new File("src/test/resources/fsimage_0001");
-        fsImageReportUpdater.onFsImageChange(fsImageFile);
+            // Trigger report generation
+            final File fsImageFile = new File("src/test/resources/fsimage_0001");
+            fsImageReportUpdater.onFsImageChange(fsImageFile);
 
-        // Verify result
-        final FsImageReporter.Report report = submit.get();
-        assertThat(report.error).isFalse();
+            // Verify result
+            final FsImageReporter.Report report = submit.get();
+            assertThat(report.error).isFalse();
 
-        List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
-        fsImageReportUpdater.collectFsImageSamples(mfs);
-        assertThat(mfs).hasSize(20);
+            List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
+            fsImageReportUpdater.collectFsImageSamples(mfs);
+            assertThat(mfs).hasSize(20);
+        } finally {
+            executorService.shutdownNow();
+        }
     }
 }

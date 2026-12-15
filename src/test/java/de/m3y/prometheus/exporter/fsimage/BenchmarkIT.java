@@ -40,11 +40,11 @@ public class BenchmarkIT {
                     Thread.currentThread().getContextClassLoader().getResourceAsStream("config-it.yml"))) {
                 config = new Yaml().loadAs(reader, Config.class);
             }
-            server = new WebServer().configure(config, "localhost", 9709);
+            server = new WebServer().configure(config, "localhost", 0);
 
             // Prepare request fetching
             client = HttpClient.newHttpClient();
-            request = HttpRequest.newBuilder(URI.create("http://localhost:9709/metrics"))
+            request = HttpRequest.newBuilder(URI.create("http://localhost:" + server.getPort() + "/metrics"))
                     .GET()
                     .build();
         }

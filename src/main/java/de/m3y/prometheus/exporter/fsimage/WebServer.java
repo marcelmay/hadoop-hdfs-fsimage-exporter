@@ -55,13 +55,17 @@ public class WebServer {
         InetSocketAddress inetAddress = new InetSocketAddress(address, port);
         httpServer = new HTTPServerWithCustomHandler(inetAddress);
         httpServer.replaceRootHandler(new ConfigHttpHandler(config));
-        LOG.info("FSImage exporter started and listening on http://{}:{}", inetAddress.getHostName(), inetAddress.getPort());
+        LOG.info("FSImage exporter started and listening on http://{}:{}", inetAddress.getHostName(), httpServer.getPort());
 
         // Waits for parsed fsimage, so should run last after started HTTP server
         fsImageCollector = new FsImageCollector(config);
         fsImageCollector.register();
 
         return this;
+    }
+
+    public int getPort() {
+        return httpServer.getPort();
     }
 
     public void stop() {

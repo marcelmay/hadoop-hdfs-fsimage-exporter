@@ -61,8 +61,8 @@ public class WebServerIT {
             config = new Yaml().loadAs(reader, Config.class);
         }
 
-        server = new WebServer().configure(config, "localhost", 9709);
-        exporterBaseUrl = "http://localhost:9709";
+        server = new WebServer().configure(config, "localhost", 0);
+        exporterBaseUrl = "http://localhost:" + server.getPort();
         client = HttpClient.newHttpClient();
     }
 
