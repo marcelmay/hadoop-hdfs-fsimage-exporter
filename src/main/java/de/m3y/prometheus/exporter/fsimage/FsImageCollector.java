@@ -30,7 +30,7 @@ public class FsImageCollector extends Collector {
 
     static final String METRIC_PREFIX = "fsimage_";
 
-    private final Counter scapeRequests = Counter.build()
+    private final Counter scrapeRequests = Counter.build()
             .name(METRIC_PREFIX + "scrape_requests_total")
             .help("Exporter requests made").create();
     private final Counter scrapeErrors = Counter.build()
@@ -48,7 +48,7 @@ public class FsImageCollector extends Collector {
     FsImageCollector(Config config) {
         final String path = config.getFsImagePath();
         if (null == path || path.isEmpty()) {
-            throw new IllegalArgumentException("Please set the the directory location to the FSImage snapshots (fsImagePath)");
+            throw new IllegalArgumentException("Please set the directory location to the FSImage snapshots (fsImagePath)");
         }
 
         File fsImageDir = new File(path);
@@ -70,7 +70,7 @@ public class FsImageCollector extends Collector {
         List<MetricFamilySamples> mfs = new ArrayList<>();
 
         try (Gauge.Timer timer = scrapeDuration.startTimer()) {
-            scapeRequests.inc();
+            scrapeRequests.inc();
 
             if (fsImageReportUpdater.collectFsImageSamples(mfs)) {
                 scrapeErrors.inc();
@@ -81,7 +81,7 @@ public class FsImageCollector extends Collector {
         }
 
         mfs.addAll(scrapeDuration.collect());
-        mfs.addAll(scapeRequests.collect());
+        mfs.addAll(scrapeRequests.collect());
         mfs.addAll(scrapeErrors.collect());
 
         return mfs;

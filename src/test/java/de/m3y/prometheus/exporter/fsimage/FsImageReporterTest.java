@@ -17,10 +17,12 @@ public class FsImageReporterTest {
 
     @Test
     public void testExpandPaths() throws IOException {
-        RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r");
-        final FsImageData fsImageData = new FsImageLoader.Builder()
-                .build()
-                .load(file);
+        final FsImageData fsImageData;
+        try (RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r")) {
+            fsImageData = new FsImageLoader.Builder()
+                    .build()
+                    .load(file);
+        }
         Set<String> paths = FsImageReporter.expandPaths(fsImageData,
                 new HashSet<>(Arrays.asList("/tmp" /* Non existent */, "/user/m.*", "/datalake/a.*")));
         assertThat(paths).contains("/datalake/asset3", "/datalake/asset1", "/datalake/asset2", "/user/mm");
