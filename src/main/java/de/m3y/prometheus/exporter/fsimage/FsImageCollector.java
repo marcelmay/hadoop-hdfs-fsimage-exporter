@@ -92,7 +92,16 @@ public class FsImageCollector extends Collector implements AutoCloseable {
      * Closes resources such as scheduler for background parsing thread.
      */
     public void shutdown() {
-        scheduler.close();
+        scheduler.shutdown();
+        try {
+            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+                LOGGER.warn("FSImage watcher did not terminate in time, forcing shutdown");
+                scheduler.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            scheduler.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

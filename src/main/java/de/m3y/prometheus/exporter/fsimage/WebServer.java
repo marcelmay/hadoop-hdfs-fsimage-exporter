@@ -54,12 +54,17 @@ public class WebServer {
         // Configure HTTP server
         InetSocketAddress inetAddress = new InetSocketAddress(address, port);
         httpServer = new HTTPServerWithCustomHandler(inetAddress);
-        httpServer.replaceRootHandler(new ConfigHttpHandler(config));
-        LOG.info("FSImage exporter started and listening on http://{}:{}", inetAddress.getHostName(), httpServer.getPort());
+        try {
+            httpServer.replaceRootHandler(new ConfigHttpHandler(config));
+            LOG.info("FSImage exporter started and listening on http://{}:{}", inetAddress.getHostName(), httpServer.getPort());
 
-        // Waits for parsed fsimage, so should run last after started HTTP server
-        fsImageCollector = new FsImageCollector(config);
-        fsImageCollector.register();
+            // Waits for parsed fsimage, so should run last after started HTTP server
+            fsImageCollector = new FsImageCollector(config);
+            fsImageCollector.register();
+        } catch (RuntimeException | Error e) {
+            stop();
+            throw e;
+        }
 
         return this;
     }
@@ -69,8 +74,15 @@ public class WebServer {
     }
 
     public void stop() {
-        httpServer.close();
-        fsImageCollector.shutdown();
+        try {
+            if (null != httpServer) {
+                httpServer.close();
+            }
+        } finally {
+            if (null != fsImageCollector) {
+                fsImageCollector.shutdown();
+            }
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -83,7 +95,11 @@ public class WebServer {
 
         try (FileInputStream reader = new FileInputStream(args[2])) {
             Config config = new Yaml().loadAs(reader, Config.class);
-            new WebServer().configure(config, args[0], Integer.parseInt(args[1]));
+            WebServer webServer = new WebServer().configure(config, args[0], Integer.parseInt(args[1]));
+            Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("fsimage-shutdown").unstarted(() -> {
+                LOG.info("Shutting down FSImage exporter");
+                webServer.stop();
+            }));
         }
     }
 }

@@ -7,6 +7,7 @@ import io.prometheus.client.Histogram;
 import io.prometheus.client.SimpleCollector;
 import io.prometheus.client.Summary;
 import org.apache.hadoop.fs.permission.PermissionStatus;
+import org.apache.hadoop.hdfs.server.namenode.FSImageUtil;
 import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -518,16 +519,13 @@ public class FsImageReporter {
         }
         expandedPaths.addAll(paths);
     }
-
-    /**
-     * TODO: Replace once FSImageLoader contains this functionality
-     */
     private static boolean hasDirectory(FsImageData fsImageData, String path) throws IOException {
         if ("/".equals(path)) { // Root always exists
             return true;
         }
         try {
-            return null != fsImageData.getINodeFromPath(path);
+            FsImageProto.INodeSection.INode inode = fsImageData.getINodeFromPath(path);
+            return null != inode && inode.getType() == FsImageProto.INodeSection.INode.Type.DIRECTORY;
         } catch (FileNotFoundException | IllegalArgumentException ex) {
             return false;
         }
