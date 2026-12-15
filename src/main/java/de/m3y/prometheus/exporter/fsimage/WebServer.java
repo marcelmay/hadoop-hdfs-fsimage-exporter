@@ -21,7 +21,7 @@ public class WebServer {
     static class HTTPServerWithCustomHandler extends HTTPServer {
 
         HTTPServerWithCustomHandler(InetSocketAddress addr) throws IOException {
-            super(addr, CollectorRegistry.defaultRegistry, true);
+            super(addr, CollectorRegistry.defaultRegistry, false);
         }
 
         void replaceRootHandler(ConfigHttpHandler configHttpHandler) {
