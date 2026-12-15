@@ -68,7 +68,12 @@ public class WebServerIT {
 
     @After
     public void tearDown() {
-        server.stop();
+        if (client != null) {
+            client.close();
+        }
+        if (server != null) {
+            server.stop();
+        }
     }
 
     @Test

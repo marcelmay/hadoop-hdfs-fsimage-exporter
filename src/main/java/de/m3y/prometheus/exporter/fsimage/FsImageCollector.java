@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
  * </li>
  * </ul>
  */
-public class FsImageCollector extends Collector {
+public class FsImageCollector extends Collector implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageCollector.class);
 
     static final String METRIC_PREFIX = "fsimage_";
@@ -61,7 +61,8 @@ public class FsImageCollector extends Collector {
         FsImageWatcher fsImageWatcher = new FsImageWatcher(fsImageDir,
                 fsImageReportUpdater::onFsImageChange);
 
-        scheduler = Executors.newScheduledThreadPool(1);
+        scheduler = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().daemon().name("fsimage-watcher").factory());
         scheduler.scheduleWithFixedDelay(fsImageWatcher, 0 /* Trigger immediately */, 60, TimeUnit.SECONDS);
     }
 
@@ -91,7 +92,12 @@ public class FsImageCollector extends Collector {
      * Closes resources such as scheduler for background parsing thread.
      */
     public void shutdown() {
-        scheduler.shutdown();
+        scheduler.close();
+    }
+
+    @Override
+    public void close() {
+        shutdown();
     }
 
 }

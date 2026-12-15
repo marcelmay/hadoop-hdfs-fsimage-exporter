@@ -17,8 +17,7 @@ public class FsImageCollectorTest {
     public void testCollect() {
         Config config = new Config();
         config.setFsImagePath("src/test/resources");
-        FsImageCollector fsImageCollector = new FsImageCollector(config);
-        try {
+        try (FsImageCollector fsImageCollector = new FsImageCollector(config)) {
             final List<Collector.MetricFamilySamples> metricFamilySamples = fsImageCollector.collect();
 
             assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_scrape_requests"))
@@ -38,8 +37,6 @@ public class FsImageCollectorTest {
                     .hasTypeOfSummary()
                     .hasSampleSumValue(da -> da.isGreaterThan(0).isLessThan(1))
                     .hasSampleCountValue(1.0);
-        } finally {
-            fsImageCollector.shutdown();
         }
     }
 
@@ -48,8 +45,7 @@ public class FsImageCollectorTest {
         Config config = new Config();
         config.setFsImagePath("src/test/resources");
         config.setPaths(new HashSet<>(Collections.singletonList("/non/existing/path/.*")));
-        FsImageCollector fsImageCollector = new FsImageCollector(config);
-        try {
+        try (FsImageCollector fsImageCollector = new FsImageCollector(config)) {
             final List<Collector.MetricFamilySamples> metricFamilySamples = fsImageCollector.collect();
 
             // Check no path metrics exist
@@ -59,8 +55,6 @@ public class FsImageCollectorTest {
                     .isThrownBy(() -> getMetricFamilySamples(metricFamilySamples, "fsimage_path_links"));
             assertThatExceptionOfType(IllegalArgumentException.class)
                     .isThrownBy(() -> getMetricFamilySamples(metricFamilySamples, "fsimage_path_fsize"));
-        } finally {
-            fsImageCollector.shutdown();
         }
     }
 
@@ -69,8 +63,7 @@ public class FsImageCollectorTest {
         Config config = new Config();
         config.setFsImagePath("src/test/resources");
         config.setPaths(new HashSet<>(Collections.singletonList("/datalake/.*")));
-        FsImageCollector fsImageCollector = new FsImageCollector(config);
-        try {
+        try (FsImageCollector fsImageCollector = new FsImageCollector(config)) {
             final List<Collector.MetricFamilySamples> metricFamilySamples = fsImageCollector.collect();
 
             assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_path_dirs"))
@@ -116,8 +109,6 @@ public class FsImageCollectorTest {
                     .hasSampleBucketValue(labelValues("/datalake/asset3"), 1.073741824E9, 3.0)
                     .hasSampleBucketValue(labelValues("/datalake/asset3"), 1.073741824E10, 3.0)
                     .hasSampleBucketValue(labelValues("/datalake/asset3"), Double.POSITIVE_INFINITY, 3.0);
-        } finally {
-            fsImageCollector.shutdown();
         }
     }
 

@@ -30,8 +30,7 @@ public class ConfigHttpHandlerTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/", new ConfigHttpHandler(config));
         server.start();
-        try {
-            HttpClient client = HttpClient.newHttpClient();
+        try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(
                             URI.create("http://localhost:" + server.getAddress().getPort() + "/"))
                     .GET()

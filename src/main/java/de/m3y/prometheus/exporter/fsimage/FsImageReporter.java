@@ -29,7 +29,7 @@ import static de.m3y.prometheus.exporter.fsimage.FsImageUpdateHandler.*;
 public class FsImageReporter {
     private static final Logger LOG = LoggerFactory.getLogger(FsImageReporter.class);
 
-    interface MetricAdapter {
+    sealed interface MetricAdapter permits HistogramMetricAdapter, SummaryMetricAdapter {
         void observe(long metricValue);
 
         long count();
@@ -499,7 +499,7 @@ public class FsImageReporter {
         LOG.info("Base path for {} is {}", path, basePath);
 
         // 2. Expand paths below base path
-        Set<String> paths = Collections.singleton(basePath.toString());
+        Set<String> paths = Set.of(basePath.toString());
         for (int j = i; j < parts.length; j++) {
             String part = parts[j];
             Pattern pattern = Pattern.compile(part);
