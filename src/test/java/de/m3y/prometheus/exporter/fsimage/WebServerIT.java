@@ -1,8 +1,5 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -11,6 +8,10 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -50,7 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class WebServerIT {
     private WebServer server;
     private String exporterBaseUrl;
-    private OkHttpClient client;
+    private HttpClient client;
 
     @Before
     public void setUp() throws Exception {
@@ -62,7 +63,7 @@ public class WebServerIT {
 
         server = new WebServer().configure(config, "localhost", 9709);
         exporterBaseUrl = "http://localhost:9709";
-        client = new OkHttpClient();
+        client = HttpClient.newHttpClient();
     }
 
     @After
@@ -72,9 +73,9 @@ public class WebServerIT {
 
     @Test
     public void testMetrics() throws Exception {
-        Response response = getResponse(exporterBaseUrl + "/metrics");
-        assertThat(response.code()).isEqualTo(200);
-        String body = response.body().string();
+        HttpResponse<String> response = getResponse(exporterBaseUrl + "/metrics");
+        assertThat(response.statusCode()).isEqualTo(200);
+        String body = response.body();
 
         // App info
         assertThat(body)
@@ -245,8 +246,8 @@ public class WebServerIT {
 
         // Test welcome page
         response = getResponse(exporterBaseUrl);
-        assertThat(response.code()).isEqualTo(200);
-        body = response.body().string();
+        assertThat(response.statusCode()).isEqualTo(200);
+        body = response.body();
         assertThat(body)
                 .contains("Hadoop HDFS FSImage Exporter")
                 .contains("SCM branch")
@@ -254,10 +255,10 @@ public class WebServerIT {
                 .contains("Metrics");
     }
 
-    private Response getResponse(String url) throws IOException {
-        Request request = new Request.Builder()
-                .url(url)
+    private HttpResponse<String> getResponse(String url) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .GET()
                 .build();
-        return client.newCall(request).execute();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 }

@@ -1,9 +1,5 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 import org.junit.Test;
 import org.openjdk.jmh.annotations.*;
 import org.openjdk.jmh.infra.Blackhole;
@@ -19,6 +15,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -29,8 +29,8 @@ public class BenchmarkIT {
     @State(Scope.Benchmark)
     public static class BenchmarkState {
         WebServer server;
-        OkHttpClient client;
-        Request request;
+        HttpClient client;
+        HttpRequest request;
 
         @Setup(Level.Trial)
         public void setUp() throws Exception {
@@ -43,19 +43,15 @@ public class BenchmarkIT {
             server = new WebServer().configure(config, "localhost", 9709);
 
             // Prepare request fetching
-            client = new OkHttpClient();
-            request = new Request.Builder()
-                    .url("http://localhost:9709/metrics")
+            client = HttpClient.newHttpClient();
+            request = HttpRequest.newBuilder(URI.create("http://localhost:9709/metrics"))
+                    .GET()
                     .build();
         }
 
-        private String getResponse() throws IOException {
-            final Response response = client.newCall(request).execute();
-            final ResponseBody body = response.body();
-            String bodyContent = body.toString();
-            body.close();
-            response.close();
-            return bodyContent;
+        private String getResponse() throws IOException, InterruptedException {
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            return response.body();
         }
 
         @TearDown
@@ -65,7 +61,7 @@ public class BenchmarkIT {
     }
 
     @Benchmark
-    public void pollExporter(Blackhole blackhole, BenchmarkState state) throws IOException {
+    public void pollExporter(Blackhole blackhole, BenchmarkState state) throws IOException, InterruptedException {
         blackhole.consume(state.getResponse());
     }
 
