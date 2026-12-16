@@ -46,12 +46,12 @@ public class FsImageCollector extends Collector implements AutoCloseable {
     private final ScheduledExecutorService scheduler;
 
     FsImageCollector(Config config) {
-        final String path = config.getFsImagePath();
-        if (null == path || path.isEmpty()) {
-            throw new IllegalArgumentException("Please set the directory location to the FSImage snapshots (fsImagePath)");
+        if (null == config) {
+            throw new IllegalArgumentException("Configuration must not be null");
         }
+        config.validate();
 
-        File fsImageDir = new File(path);
+        File fsImageDir = new File(config.getFsImagePath());
         if (!fsImageDir.exists()) {
             throw new IllegalArgumentException("The directory for FSImage snapshots (fsImagePath) " +
                     fsImageDir.getAbsolutePath() + " does not exist");
