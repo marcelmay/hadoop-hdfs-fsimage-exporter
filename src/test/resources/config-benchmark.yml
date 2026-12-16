@@ -1,0 +1,33 @@
+# Path where HDFS NameNode stores the fsimage files
+# See https://hadoop.apache.org/docs/r3.5.0/hadoop-project-dist/hadoop-hdfs/hdfs-default.xml#dfs.namenode.name.dir
+fsImagePath : 'src/test/resources/fsimage_d800_f210k_compressed/'
+# Skip file size distribution for group based stats
+skipFileDistributionForGroupStats : false
+# Skip file size distribution for user based stats
+skipFileDistributionForUserStats : false
+
+# Compute per path stats
+# Supports regex matching for direct child directories
+paths:
+  - '/a'
+  - '/b.*'
+  - '/[a-d]/.*'
+# Skip file size distribution for path based stats
+skipFileDistributionForPathStats : true
+
+# Path sets are grouped paths by an identifier
+pathSets:
+  'setAB' : [
+    '/a',
+    '/b'
+    ]
+  'setCD' : [
+    '/c/.*',
+    '/d/.*'
+    ]
+# Skip file size distribution for path sets based stats
+skipFileDistributionForPathSetStats : true
+# Configure file size distribution buckets, supporting IEC units of KiB, MiB, GiB, TiB, PiB
+fileSizeDistributionBuckets: ['0','1 MiB', '32MiB', '64MiB', '128MiB', '1GiB', '10GiB']
+# Max seconds a scrape waits for the initial FSImage load before returning operational metrics only (default: 2, 0 = do not wait)
+initialLoadWaitTimeoutSeconds: 0

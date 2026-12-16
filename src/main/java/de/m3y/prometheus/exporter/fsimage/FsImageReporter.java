@@ -8,7 +8,6 @@ import io.prometheus.client.Histogram;
 import io.prometheus.client.SimpleCollector;
 import io.prometheus.client.Summary;
 import org.apache.hadoop.fs.permission.PermissionStatus;
-import org.apache.hadoop.hdfs.server.namenode.FSImageUtil;
 import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -451,7 +450,7 @@ public class FsImageReporter {
                 PermissionStatus p = fsImageData.getPermissionStatus(f.getPermission());
 
                 final long fileSize = FsUtil.getFileSize(f);
-                final long fileConsumedSize = FsUtil.getConsumedFileSize(f);
+                final long fileConsumedSize = getConsumedFileSize(f, fileSize);
                 final long fileBlocks = f.getBlocksCount();
                 overallStats.sumBlocks.add(fileBlocks);
                 overallStats.fileSize.observe(fileSize);
@@ -648,6 +647,12 @@ public class FsImageReporter {
     }
 
 
+    static long getConsumedFileSize(FsImageProto.INodeSection.INodeFile f, long fileSize) {
+        return f.hasErasureCodingPolicyID()
+                ? FsUtil.getConsumedFileSize(f)
+                : fileSize * f.getReplication();
+    }
+
     static class PathStatVisitor implements FsVisitor {
         private final PathStats pathStats;
 
@@ -658,9 +663,10 @@ public class FsImageReporter {
         @Override
         public void onFile(FsImageProto.INodeSection.INode inode, String path) {
             FsImageProto.INodeSection.INodeFile f = inode.getFile();
+            final long fileSize = FsUtil.getFileSize(f);
             pathStats.sumBlocks.add(f.getBlocksCount());
-            pathStats.fileSize.observe(FsUtil.getFileSize(f));
-            pathStats.fileConsumedSize.observe(FsUtil.getConsumedFileSize(f));
+            pathStats.fileSize.observe(fileSize);
+            pathStats.fileConsumedSize.observe(getConsumedFileSize(f, fileSize));
         }
 
         @Override

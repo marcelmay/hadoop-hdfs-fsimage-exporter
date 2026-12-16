@@ -37,7 +37,7 @@ public class BenchmarkIT {
             // Configure and run exporter
             Config config;
             try (Reader reader = new InputStreamReader(
-                    Thread.currentThread().getContextClassLoader().getResourceAsStream("config-it.yml"))) {
+                    Thread.currentThread().getContextClassLoader().getResourceAsStream("config-benchmark.yml"))) {
                 config = new Yaml().loadAs(reader, Config.class);
             }
             server = new WebServer().configure(config, "localhost", 0);
