@@ -1,6 +1,8 @@
 package de.m3y.prometheus.exporter.fsimage;
 
 import java.util.*;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 import de.m3y.hadoop.hdfs.hfsa.util.IECBinary;
 
@@ -126,5 +128,99 @@ public class Config {
 
     public double[] getFileSizeDistributionBucketsAsDoubles() {
         return getFileSizeDistributionBuckets().stream().mapToDouble(IECBinary::parse).toArray();
+    }
+
+    /**
+     * Validates this configuration and fails fast with {@link IllegalArgumentException} on invalid values.
+     */
+    public void validate() {
+        if (null == fsImagePath || fsImagePath.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Please set the directory location to the FSImage snapshots (fsImagePath)");
+        }
+        validateFileSizeDistributionBuckets();
+        validatePaths();
+        validatePathSets();
+    }
+
+    private void validateFileSizeDistributionBuckets() {
+        if (null == fileSizeDistributionBuckets || fileSizeDistributionBuckets.isEmpty()) {
+            throw new IllegalArgumentException("fileSizeDistributionBuckets must not be null or empty");
+        }
+        double previous = Double.NEGATIVE_INFINITY;
+        for (String bucket : fileSizeDistributionBuckets) {
+            if (null == bucket || bucket.isBlank()) {
+                throw new IllegalArgumentException(
+                        "fileSizeDistributionBuckets must not contain null or blank values");
+            }
+            final double value;
+            try {
+                value = IECBinary.parse(bucket);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException(
+                        "Invalid fileSizeDistributionBuckets value '" + bucket + "': " + e.getMessage(), e);
+            }
+            if (value < 0) {
+                throw new IllegalArgumentException(
+                        "fileSizeDistributionBuckets must not contain negative values: " + bucket);
+            }
+            if (value <= previous) {
+                throw new IllegalArgumentException(
+                        "fileSizeDistributionBuckets must be in strictly ascending order: "
+                                + fileSizeDistributionBuckets);
+            }
+            previous = value;
+        }
+    }
+
+    private void validatePaths() {
+        if (null == paths) {
+            return;
+        }
+        for (String path : paths) {
+            validatePathPattern("paths", path);
+        }
+    }
+
+    private void validatePathSets() {
+        if (null == pathSets) {
+            return;
+        }
+        for (Map.Entry<String, List<String>> entry : pathSets.entrySet()) {
+            String key = entry.getKey();
+            if (null == key || key.isBlank()) {
+                throw new IllegalArgumentException("pathSets must not contain null or blank keys");
+            }
+            List<String> setPaths = entry.getValue();
+            if (null == setPaths || setPaths.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "pathSets entry '" + key + "' must not be null or empty");
+            }
+            for (String path : setPaths) {
+                validatePathPattern("pathSets['" + key + "']", path);
+            }
+        }
+    }
+
+    private static void validatePathPattern(String source, String path) {
+        if (null == path || path.isBlank()) {
+            throw new IllegalArgumentException(source + " must not contain null or blank paths");
+        }
+        if (!path.startsWith("/")) {
+            throw new IllegalArgumentException(source + " entry '" + path + "' must start with '/'");
+        }
+        String[] parts = path.split("/");
+        for (int i = 1; i < parts.length; i++) {
+            String part = parts[i];
+            if (!part.isEmpty()) {
+                try {
+                    Pattern.compile(part);
+                } catch (PatternSyntaxException e) {
+                    throw new IllegalArgumentException(
+                            "Invalid regex in " + source + " entry '" + path + "' (segment '" + part + "'): "
+                                    + e.getMessage(), e);
+                }
+            }
+        }
     }
 }
