@@ -111,12 +111,12 @@ When running the docker image via Maven, docker will mount the projects' src/tes
     'userMmAndFooAndAsset1' : [
       '/datalake/asset3',
       '/user/mm',
-      '/user/foo'
+      '/user/foo',
       '/user/b.*' # With regexp for path part
       ]
     'datalakeAsset1and2' : [
       '/datalake/asset1',
-    '/datalake/asset2'
+      '/datalake/asset2'
     ]
     
   # Skip file size distribution for path sets based stats
@@ -133,13 +133,18 @@ When running the docker image via Maven, docker will mount the projects' src/tes
     > java -jar target/fsimage-exporter.jar
     Usage: WebServer [-Dlog.level=[WARN|INFO|DEBUG]] <hostname> <port> <yml configuration file>
   ```
-  Example JVM opts (-Xmx max heap depends on your fsimage size): 
+  Example JVM options (`-Xmx` depends on your FSImage size; as a heuristic, size the heap to 2x–3x the FSImage size):
   ```
-  > java -Xmx1024m -dsa -server -XX:+UseG1GC \
-         -jar target/fsimage-exporter-1.0-SNAPSHOT.jar \
+  > java -Xmx1024m -XX:+UseZGC \
+         -jar target/fsimage-exporter-<version>.jar \
          0.0.0.0 9709 example.yml
   ```
-  Note: Make sure to size the heap correctly. As a heuristic, you can use 3 * fsimage size.
+  GC tuning notes for modern JDKs (JDK 21+):
+  * **Generational ZGC** (recommended for large FSImages and large heaps to minimize pause times):
+    * JDK 23+ (including the Docker image): `-XX:+UseZGC` (Generational ZGC is enabled by default)
+    * JDK 21–22: `-XX:+UseZGC -XX:+ZGenerational`
+  * **Shenandoah GC**: `-XX:+UseShenandoahGC` is another low-pause alternative for large heaps (when supported by your JDK distribution).
+  * **G1 GC**: The JVM default GC, suitable for smaller FSImages without extra GC flags.
 
   Note: Previous versions up to 1.3 use the default port 7772 instead of 9709
   
@@ -182,7 +187,7 @@ The metrics follow the naming and labeling pattern fsimage_\[*AGG*_]\[*NAME*_]_\
   * `csize` for tracking consumed/erasure-encoded file size and file number
   * `replication` for tracking file replication
   * `blocks` for number of file data blocks
-  * `dirs` for tracking number of files 
+  * `dirs` for tracking number of directories
   * `links` for tracking number of symbolic links 
  
 * *METRIC TYPE SPECIFIC* depends on metric type ([Counter, Gauge, Histogram, Summary ...](https://prometheus.io/docs/concepts/metric_types/)) 
@@ -191,12 +196,12 @@ The metrics follow the naming and labeling pattern fsimage_\[*AGG*_]\[*NAME*_]_\
 * File size `fsize` and `csize`
   * Tracks number of files and file size
   * `csize` is the consumed/erasure-encoded size
-  * Type: Depends on configuration flag `skipFileDistribution[ForUser|ForGroup|ForPath|ForPathSets]Stats`
-    * [Summary](https://prometheus.io/docs/concepts/metric_types/#summary) : when flag is `false` (default)
-    * [Histogram](https://prometheus.io/docs/concepts/metric_types/#histogram) : when flag is `true`  
+  * Type: Depends on configuration flag `skipFileDistribution[ForUser|ForGroup|ForPath|ForPathSet]Stats`
+    * [Histogram](https://prometheus.io/docs/concepts/metric_types/#histogram) : when flag is `false` (default)  
       Note that you can also configure the buckets via `fileSizeDistributionBuckets`
+    * [Summary](https://prometheus.io/docs/concepts/metric_types/#summary) : when flag is `true`
   * fsimage_[*AGG*_]fsize_count : The total number of files
-  * fsimage_[*AGG*_]fsize_sum : The total number of bytes 
+  * fsimage_[*AGG*_]fsize_sum : The total number of bytes
   * fsimage_[*AGG*_]fsize_bucket{le="<upper inclusive bound>"} : The number of files in this bucket range
  
 * Replication `replication`

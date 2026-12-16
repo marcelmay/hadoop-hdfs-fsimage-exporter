@@ -116,15 +116,15 @@ public class FsImageReporter {
 
     record SummaryMetricAdapter(Summary.Child child) implements MetricAdapter {
         @Override
-            public void observe(long metricValue) {
-                child.observe(metricValue);
-            }
-
-            @Override
-            public long count() {
-                return (long) child.get().count;
-            }
+        public void observe(long metricValue) {
+            child.observe(metricValue);
         }
+
+        @Override
+        public long count() {
+            return (long) child.get().count;
+        }
+    }
 
     abstract static class AbstractFileSystemStats {
         final LongAdder sumDirectories = new LongAdder();
@@ -320,7 +320,7 @@ public class FsImageReporter {
                         .name(METRIC_PREFIX_GROUP + FSIZE)
                         .labelNames(LABEL_GROUP_NAME)
                         .buckets(configuredBuckets)
-                        .help("Per group file size distribution.").create();
+                        .help("Per group file size distribution").create();
                 createGroupStats = groupName -> new GroupStats(groupName,
                         new HistogramMetricAdapter(histogram.labels(groupName)),
                         new SummaryMetricAdapter(groupConsumedFileSize.labels(groupName)));
@@ -479,11 +479,11 @@ public class FsImageReporter {
         }
 
         boolean hasPathStats() {
-            return null != pathStats && !pathStats.isEmpty();
+            return !pathStats.isEmpty();
         }
 
         boolean hasPathSetStats() {
-            return null != pathSetStats && !pathSetStats.isEmpty();
+            return !pathSetStats.isEmpty();
         }
 
     }
