@@ -65,6 +65,8 @@ public class ConfigTest {
                 0, 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024, 128 * 1024 * 1024,
                 1024L * 1024L * 1024L, 10L * 1024L * 1024L * 1024L
         });
+        assertThat(config.getInitialLoadWaitTimeoutSeconds())
+                .isEqualTo(Config.DEFAULT_INITIAL_LOAD_WAIT_TIMEOUT_SECONDS);
     }
 
     @Test
@@ -185,6 +187,19 @@ public class ConfigTest {
                 .isThrownBy(badRegexInSet::validate)
                 .withMessageContaining("teamA")
                 .withMessageContaining("Invalid regex");
+    }
+
+    @Test
+    public void testValidateInitialLoadWaitTimeoutSeconds() {
+        Config zeroTimeout = validConfig();
+        zeroTimeout.setInitialLoadWaitTimeoutSeconds(0);
+        zeroTimeout.validate();
+
+        Config negativeTimeout = validConfig();
+        negativeTimeout.setInitialLoadWaitTimeoutSeconds(-1);
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(negativeTimeout::validate)
+                .withMessageContaining("initialLoadWaitTimeoutSeconds");
     }
 
     private static Config validConfig() {

@@ -11,6 +11,11 @@ import de.m3y.hadoop.hdfs.hfsa.util.IECBinary;
  */
 public class Config {
     /**
+     * Default maximum seconds a scrape waits for the initial FSImage report before returning operational metrics only.
+     */
+    public static final int DEFAULT_INITIAL_LOAD_WAIT_TIMEOUT_SECONDS = 2;
+
+    /**
      * Default file size distribution bucket limits.
      */
     private static final List<String> DEFAULT_FILE_SIZE_DISTRIBUTION_BUCKETS =
@@ -53,6 +58,11 @@ public class Config {
      * File size distribution buckets, supporting IEC units of KiB, MiB, GiB, TiB, PiB
      */
     private List<String> fileSizeDistributionBuckets = DEFAULT_FILE_SIZE_DISTRIBUTION_BUCKETS;
+    /**
+     * Maximum seconds a scrape waits for the initial FSImage report before returning operational metrics only.
+     * Set to 0 to return immediately without waiting during initial FSImage loading.
+     */
+    private int initialLoadWaitTimeoutSeconds = DEFAULT_INITIAL_LOAD_WAIT_TIMEOUT_SECONDS;
 
     public String getFsImagePath() {
         return fsImagePath;
@@ -130,6 +140,14 @@ public class Config {
         return getFileSizeDistributionBuckets().stream().mapToDouble(IECBinary::parse).toArray();
     }
 
+    public int getInitialLoadWaitTimeoutSeconds() {
+        return initialLoadWaitTimeoutSeconds;
+    }
+
+    public void setInitialLoadWaitTimeoutSeconds(int initialLoadWaitTimeoutSeconds) {
+        this.initialLoadWaitTimeoutSeconds = initialLoadWaitTimeoutSeconds;
+    }
+
     /**
      * Validates this configuration and fails fast with {@link IllegalArgumentException} on invalid values.
      */
@@ -137,6 +155,10 @@ public class Config {
         if (null == fsImagePath || fsImagePath.isBlank()) {
             throw new IllegalArgumentException(
                     "Please set the directory location to the FSImage snapshots (fsImagePath)");
+        }
+        if (initialLoadWaitTimeoutSeconds < 0) {
+            throw new IllegalArgumentException(
+                    "initialLoadWaitTimeoutSeconds must be >= 0: " + initialLoadWaitTimeoutSeconds);
         }
         validateFileSizeDistributionBuckets();
         validatePaths();

@@ -84,11 +84,11 @@ public class FsImageWatcherTest {
         File regularFile = createTmpFile(tempDirectory, "not_a_dir");
 
         assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> new FsImageWatcher(new File(tempDirectory, "non-existent"), f -> {}))
+                .isThrownBy(() -> new FsImageWatcher(new File(tempDirectory, "non-existent"), f -> true))
                 .withMessageContaining("does not exist");
 
         assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> new FsImageWatcher(regularFile, f -> {}))
+                .isThrownBy(() -> new FsImageWatcher(regularFile, f -> true))
                 .withMessageContaining("is not a directory");
     }
 
@@ -117,6 +117,59 @@ public class FsImageWatcherTest {
         File file2 = createTmpFile(tempDirectory, "fsimage_0002");
         watcher.run();
         assertThat(detected).containsExactly(file1, file2);
+    }
+
+    @Test
+    public void testRunRetriesWhenChangeHandlerReturnsFalse() throws IOException {
+        File tempDirectory = Files.createTempDirectory("watcherRetryFalse").toFile();
+        tempDirectory.deleteOnExit();
+        File file1 = createTmpFile(tempDirectory, "fsimage_0001");
+
+        List<File> attempts = new ArrayList<>();
+        FsImageWatcher watcher = new FsImageWatcher(tempDirectory, file -> {
+            attempts.add(file);
+            return attempts.size() >= 2;
+        });
+
+        // First attempt fails -> should not mark file1 as latest
+        watcher.run();
+        assertThat(attempts).containsExactly(file1);
+
+        // Second attempt retries file1 and succeeds
+        watcher.run();
+        assertThat(attempts).containsExactly(file1, file1);
+
+        // Third run skips already processed file1
+        watcher.run();
+        assertThat(attempts).containsExactly(file1, file1);
+    }
+
+    @Test
+    public void testRunCatchesUnexpectedExceptionAndRetries() throws IOException {
+        File tempDirectory = Files.createTempDirectory("watcherRetryException").toFile();
+        tempDirectory.deleteOnExit();
+        File file1 = createTmpFile(tempDirectory, "fsimage_0001");
+
+        List<File> attempts = new ArrayList<>();
+        FsImageWatcher watcher = new FsImageWatcher(tempDirectory, file -> {
+            attempts.add(file);
+            if (attempts.size() == 1) {
+                throw new RuntimeException("transient failure");
+            }
+            return true;
+        });
+
+        // First attempt throws unexpected RuntimeException -> must be caught, not propagated
+        watcher.run();
+        assertThat(attempts).containsExactly(file1);
+
+        // Second attempt retries file1 and succeeds
+        watcher.run();
+        assertThat(attempts).containsExactly(file1, file1);
+
+        // Third run skips already processed file1
+        watcher.run();
+        assertThat(attempts).containsExactly(file1, file1);
     }
 
     private File createTmpFile(File tempDirectory, String fileName) throws IOException {

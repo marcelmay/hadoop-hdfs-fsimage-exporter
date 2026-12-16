@@ -92,6 +92,7 @@ public class FsImageCollector extends Collector implements AutoCloseable {
      * Closes resources such as scheduler for background parsing thread.
      */
     public void shutdown() {
+        fsImageReportUpdater.shutdown();
         scheduler.shutdown();
         try {
             if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
