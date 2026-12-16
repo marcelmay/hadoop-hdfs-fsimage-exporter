@@ -31,6 +31,14 @@ public class FsImageCollectorTest {
                     .hasSampleValue(da -> da.isGreaterThan(0).isLessThan(1));
             assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_file_size_bytes")).hasTypeOfGauge()
                     .hasSampleValue(2420);
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_errors")).hasTypeOfCounter()
+                    .hasSampleValue(0.0);
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_last_load_timestamp_seconds")).hasTypeOfGauge()
+                    .hasSampleValue(da -> da.isGreaterThan(0));
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_file_mtime_seconds")).hasTypeOfGauge()
+                    .hasSampleValue(da -> da.isGreaterThan(0));
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_txid")).hasTypeOfGauge()
+                    .hasSampleValue(1.0);
             assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_scrape_errors")).hasTypeOfCounter()
                     .hasSampleValue(0.0);
             assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_duration_seconds"))
