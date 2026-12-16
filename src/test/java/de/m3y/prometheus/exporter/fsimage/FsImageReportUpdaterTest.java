@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -13,13 +15,16 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import io.prometheus.client.Collector;
 import org.junit.Test;
 
 import static de.m3y.prometheus.assertj.MetricFamilySamplesAssert.assertThat;
+import static de.m3y.prometheus.assertj.MetricFamilySamplesAssert.labelValues;
 import static de.m3y.prometheus.assertj.MetricFamilySamplesUtils.getMetricFamilySamples;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 public class FsImageReportUpdaterTest {
 
@@ -209,6 +214,128 @@ public class FsImageReportUpdaterTest {
             handler.shutdown();
             assertThat(waiting.get(1, TimeUnit.SECONDS)).isNull();
         }
+    }
+
+    @Test
+    public void testReloadDropsRemovedPathAndPathSetMetrics() {
+        Config config = new Config();
+        config.setPaths(Set.of("/datalake/asset1", "/datalake/asset2"));
+        config.setPathSets(Map.of(
+                "setA", List.of("/datalake/asset1"),
+                "setB", List.of("/datalake/asset2")
+        ));
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
+        File fsImage = new File("src/test/resources/fsimage_0001");
+
+        // Initial load has both paths and both path sets
+        assertThat(handler.onFsImageChange(fsImage)).isTrue();
+        List<Collector.MetricFamilySamples> initialMfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(initialMfs)).isFalse();
+
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_dirs"))
+                .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_blocks"))
+                .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_links"))
+                .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_dirs"))
+                .containsExactlyInAnyOrder("setA", "setB");
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_blocks"))
+                .containsExactlyInAnyOrder("setA", "setB");
+        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_links"))
+                .containsExactlyInAnyOrder("setA", "setB");
+
+        // Reload where /datalake/asset2 and setB are no longer present
+        config.setPaths(Set.of("/datalake/asset1"));
+        config.setPathSets(Map.of("setA", List.of("/datalake/asset1")));
+        assertThat(handler.onFsImageChange(fsImage)).isTrue();
+
+        List<Collector.MetricFamilySamples> reloadedMfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(reloadedMfs)).isFalse();
+
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_dirs"))
+                .containsExactly("/datalake/asset1");
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_blocks"))
+                .containsExactly("/datalake/asset1");
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_links"))
+                .containsExactly("/datalake/asset1");
+        assertThat(getMetricFamilySamples(reloadedMfs, "fsimage_path_dirs"))
+                .hasTypeOfGauge()
+                .hasSampleValue(labelValues("/datalake/asset1"), 0.0);
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_dirs"))
+                .containsExactly("setA");
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_blocks"))
+                .containsExactly("setA");
+        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_links"))
+                .containsExactly("setA");
+
+        // Reload where no configured paths or path sets match
+        config.setPaths(Set.of("/non/existing"));
+        config.setPathSets(Map.of());
+        assertThat(handler.onFsImageChange(fsImage)).isTrue();
+
+        List<Collector.MetricFamilySamples> emptyPathMfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(emptyPathMfs)).isFalse();
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> getMetricFamilySamples(emptyPathMfs, "fsimage_path_dirs"));
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> getMetricFamilySamples(emptyPathMfs, "fsimage_path_set_dirs"));
+    }
+
+    @Test(timeout = 10000L)
+    public void testConcurrentScrapesDuringReloadSeeConsistentMetrics() throws Exception {
+        Config config = new Config();
+        config.setPaths(Set.of("/datalake/asset1"));
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
+        File fsImage = new File("src/test/resources/fsimage_0001");
+        assertThat(handler.onFsImageChange(fsImage)).isTrue();
+
+        AtomicBoolean running = new AtomicBoolean(true);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        int scraperThreads = 4;
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(scraperThreads)) {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < scraperThreads; i++) {
+                futures.add(pool.submit(() -> {
+                    while (running.get() && failure.get() == null) {
+                        try {
+                            List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
+                            handler.collectFsImageSamples(mfs);
+                            Set<String> dirPaths = sampleLabelValues(mfs, "fsimage_path_dirs");
+                            Set<String> blockPaths = sampleLabelValues(mfs, "fsimage_path_blocks");
+                            Set<String> linkPaths = sampleLabelValues(mfs, "fsimage_path_links");
+                            Set<String> fsizePaths = sampleLabelValues(mfs, "fsimage_path_fsize");
+                            assertThat(dirPaths).isEqualTo(fsizePaths);
+                            assertThat(blockPaths).isEqualTo(fsizePaths);
+                            assertThat(linkPaths).isEqualTo(fsizePaths);
+                        } catch (Throwable t) {
+                            failure.compareAndSet(null, t);
+                        }
+                    }
+                }));
+            }
+
+            for (int i = 0; i < 10; i++) {
+                config.setPaths(i % 2 == 0
+                        ? Set.of("/datalake/asset2", "/datalake/asset3")
+                        : Set.of("/datalake/asset1"));
+                assertThat(handler.onFsImageChange(fsImage)).isTrue();
+            }
+
+            running.set(false);
+            for (Future<?> f : futures) {
+                f.get(2, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(failure.get()).isNull();
+    }
+
+    private static Set<String> sampleLabelValues(List<Collector.MetricFamilySamples> mfs, String metricName) {
+        return getMetricFamilySamples(mfs, metricName).samples.stream()
+                .map(s -> s.labelValues.getFirst())
+                .collect(Collectors.toSet());
     }
 
     @Test

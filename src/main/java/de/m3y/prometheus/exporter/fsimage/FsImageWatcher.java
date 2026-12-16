@@ -35,6 +35,8 @@ public class FsImageWatcher implements Runnable {
 
     /**
      * Sorts descending by file name.
+     * Pattern is 'fsimage_<ZERO-PREFIXED-FIXED-LENGTH-NUMBER>'.
+     * @see FSImageFilenameFilter#FS_IMAGE_PATTERN
      */
     static final Comparator<File> FSIMAGE_FILENAME_COMPARATOR = (o1, o2) -> o2.getName().compareTo(o1.getName());
 
