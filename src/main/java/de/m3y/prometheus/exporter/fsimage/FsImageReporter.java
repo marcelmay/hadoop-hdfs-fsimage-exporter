@@ -7,6 +7,7 @@ import io.prometheus.client.Gauge;
 import io.prometheus.client.Histogram;
 import io.prometheus.client.SimpleCollector;
 import io.prometheus.client.Summary;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.apache.hadoop.fs.permission.PermissionStatus;
 import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
 import org.slf4j.Logger;
@@ -16,6 +17,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
@@ -175,6 +177,58 @@ public class FsImageReporter {
         PathStats(String path, MetricAdapter fileSize, MetricAdapter fileConsumedSize) {
             super(fileSize, fileConsumedSize);
             this.path = path;
+        }
+    }
+
+    record OwnerStats(UserStats userStats, GroupStats groupStats) {
+    }
+
+    /**
+     * Per-thread cache of resolved {@link UserStats} and {@link GroupStats} keyed by
+     * {@code permission >>> 16} (stripping the low 16-bit permission mode from HDFS's
+     * {@code PermissionStatusFormat}). Avoids repeated {@link PermissionStatus} /
+     * {@code FsPermission} allocations and {@link ConcurrentHashMap} lookups on every inode.
+     */
+    static final class OwnerStatsCache implements AutoCloseable {
+        private final FsImageData fsImageData;
+        private final Report report;
+        private final Queue<Long2ObjectOpenHashMap<OwnerStats>> threadCaches = new ConcurrentLinkedQueue<>();
+        private final ThreadLocal<Long2ObjectOpenHashMap<OwnerStats>> localCache = ThreadLocal.withInitial(() -> {
+            Long2ObjectOpenHashMap<OwnerStats> map = new Long2ObjectOpenHashMap<>();
+            threadCaches.add(map);
+            return map;
+        });
+
+        OwnerStatsCache(FsImageData fsImageData, Report report) {
+            this.fsImageData = fsImageData;
+            this.report = report;
+        }
+
+        static long permissionKey(long permission) {
+            return permission >>> 16;
+        }
+
+        OwnerStats get(long permission) {
+            Long2ObjectOpenHashMap<OwnerStats> cache = localCache.get();
+            long key = permissionKey(permission);
+            OwnerStats stats = cache.get(key);
+            if (stats == null) {
+                PermissionStatus p = fsImageData.getPermissionStatus(permission);
+                GroupStats groupStat = report.groupStats.computeIfAbsent(p.getGroupName(), report.createGroupStats);
+                UserStats userStat = report.userStats.computeIfAbsent(p.getUserName(), report.createUserStat);
+                stats = new OwnerStats(userStat, groupStat);
+                cache.put(key, stats);
+            }
+            return stats;
+        }
+
+        @Override
+        public void close() {
+            for (Long2ObjectOpenHashMap<OwnerStats> cache : threadCaches) {
+                cache.clear();
+            }
+            threadCaches.clear();
+            localCache.remove();
         }
     }
 
@@ -443,76 +497,68 @@ public class FsImageReporter {
         final OverallStats overallStats = report.overallStats;
 
         long startNanos = System.nanoTime();
-        new FsVisitor.Builder().parallel().visit(fsImageData, new FsVisitor() {
-            @Override
-            public void onFile(FsImageProto.INodeSection.INode inode, String path) {
-                FsImageProto.INodeSection.INodeFile f = inode.getFile();
-                PermissionStatus p = fsImageData.getPermissionStatus(f.getPermission());
+        try (OwnerStatsCache ownerStatsCache = new OwnerStatsCache(fsImageData, report)) {
+            new FsVisitor.Builder().parallel().visit(fsImageData, new FsVisitor() {
+                @Override
+                public void onFile(FsImageProto.INodeSection.INode inode, String path) {
+                    FsImageProto.INodeSection.INodeFile f = inode.getFile();
+                    OwnerStats ownerStats = ownerStatsCache.get(f.getPermission());
 
-                final long fileSize = FsUtil.getFileSize(f);
-                final long fileConsumedSize = getConsumedFileSize(f, fileSize);
-                final long fileBlocks = f.getBlocksCount();
-                overallStats.sumBlocks.add(fileBlocks);
-                overallStats.fileSize.observe(fileSize);
-                overallStats.fileConsumedSize.observe(fileConsumedSize);
-                overallStats.replication.observe(f.getReplication());
+                    final long fileSize = FsUtil.getFileSize(f);
+                    final long fileConsumedSize = getConsumedFileSize(f, fileSize);
+                    final long fileBlocks = f.getBlocksCount();
+                    overallStats.sumBlocks.add(fileBlocks);
+                    overallStats.fileSize.observe(fileSize);
+                    overallStats.fileConsumedSize.observe(fileConsumedSize);
+                    overallStats.replication.observe(f.getReplication());
 
-                // Group stats
-                final String groupName = p.getGroupName();
-                final GroupStats groupStat = report.groupStats.computeIfAbsent(groupName, report.createGroupStats);
-                groupStat.sumBlocks.add(fileBlocks);
-                groupStat.fileSize.observe(fileSize);
-                groupStat.fileConsumedSize.observe(fileConsumedSize);
+                    // Group stats
+                    final GroupStats groupStat = ownerStats.groupStats();
+                    groupStat.sumBlocks.add(fileBlocks);
+                    groupStat.fileSize.observe(fileSize);
+                    groupStat.fileConsumedSize.observe(fileConsumedSize);
 
-                // User stats
-                final String userName = p.getUserName();
-                UserStats userStat = report.userStats.computeIfAbsent(userName, report.createUserStat);
-                userStat.sumBlocks.add(fileBlocks);
-                userStat.fileSize.observe(fileSize);
-                userStat.fileConsumedSize.observe(fileConsumedSize);
-                userStat.replication.observe(f.getReplication());
-            }
-
-            @Override
-            public void onDirectory(FsImageProto.INodeSection.INode inode, String path) {
-                FsImageProto.INodeSection.INodeDirectory d = inode.getDirectory();
-                PermissionStatus p = fsImageData.getPermissionStatus(d.getPermission());
-                if (LOG.isDebugEnabled()) {
-                    LOG.debug("Visiting directory {}",
-                            path + ("/".equals(path) ? "" : "/") + inode.getName().toStringUtf8());
+                    // User stats
+                    final UserStats userStat = ownerStats.userStats();
+                    userStat.sumBlocks.add(fileBlocks);
+                    userStat.fileSize.observe(fileSize);
+                    userStat.fileConsumedSize.observe(fileConsumedSize);
+                    userStat.replication.observe(f.getReplication());
                 }
 
-                // Group stats
-                final String groupName = p.getGroupName();
-                final GroupStats groupStat = report.groupStats.computeIfAbsent(groupName, report.createGroupStats);
-                groupStat.sumDirectories.increment();
+                @Override
+                public void onDirectory(FsImageProto.INodeSection.INode inode, String path) {
+                    FsImageProto.INodeSection.INodeDirectory d = inode.getDirectory();
+                    OwnerStats ownerStats = ownerStatsCache.get(d.getPermission());
+                    if (LOG.isDebugEnabled()) {
+                        LOG.debug("Visiting directory {}",
+                                path + ("/".equals(path) ? "" : "/") + inode.getName().toStringUtf8());
+                    }
 
-                // User stats
-                final String userName = p.getUserName();
-                final UserStats userStat = report.userStats.computeIfAbsent(userName, report.createUserStat);
-                userStat.sumDirectories.increment();
+                    // Group stats
+                    ownerStats.groupStats().sumDirectories.increment();
 
-                overallStats.sumDirectories.increment();
-            }
+                    // User stats
+                    ownerStats.userStats().sumDirectories.increment();
 
-            @Override
-            public void onSymLink(FsImageProto.INodeSection.INode inode, String path) {
-                FsImageProto.INodeSection.INodeSymlink d = inode.getSymlink();
-                PermissionStatus p = fsImageData.getPermissionStatus(d.getPermission());
+                    overallStats.sumDirectories.increment();
+                }
 
-                // Group stats
-                final String groupName = p.getGroupName();
-                final GroupStats groupStat = report.groupStats.computeIfAbsent(groupName, report.createGroupStats);
-                groupStat.sumSymLinks.increment();
+                @Override
+                public void onSymLink(FsImageProto.INodeSection.INode inode, String path) {
+                    FsImageProto.INodeSection.INodeSymlink d = inode.getSymlink();
+                    OwnerStats ownerStats = ownerStatsCache.get(d.getPermission());
 
-                // User stats
-                final String userName = p.getUserName();
-                final UserStats userStat = report.userStats.computeIfAbsent(userName, report.createUserStat);
-                userStat.sumSymLinks.increment();
+                    // Group stats
+                    ownerStats.groupStats().sumSymLinks.increment();
 
-                overallStats.sumSymLinks.increment();
-            }
-        });
+                    // User stats
+                    ownerStats.userStats().sumSymLinks.increment();
+
+                    overallStats.sumSymLinks.increment();
+                }
+            });
+        }
         LOG.info("Finished computing overall/group/user stats in {}ms",
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
         if (config.hasPaths()) {

@@ -182,4 +182,49 @@ public class FsImageReporterTest {
                 .isEqualTo(FsUtil.getConsumedFileSize(ecFile))
                 .isGreaterThan(ecFileSize);
     }
+
+    @Test
+    public void testOwnerStatsCacheMasksModeBitsAndCachesLookups() throws IOException {
+        // Mode bits (low 16 bits) are stripped while preserving user (bits 40..63) and group (bits 16..39)
+        long highBits = 0x8001_0000_0002_0000L; // includes sign bit (bit 63)
+        assertThat(FsImageReporter.OwnerStatsCache.permissionKey(highBits | 0644L))
+                .isEqualTo(FsImageReporter.OwnerStatsCache.permissionKey(highBits | 0755L))
+                .isEqualTo(FsImageReporter.OwnerStatsCache.permissionKey(highBits | 01777L))
+                .isEqualTo(0x0000_8001_0000_0002L);
+        assertThat(FsImageReporter.OwnerStatsCache.permissionKey(highBits | 0644L))
+                .isNotEqualTo(FsImageReporter.OwnerStatsCache.permissionKey((highBits + (1L << 16)) | 0644L));
+
+        final FsImageData fsImageData;
+        try (RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r")) {
+            fsImageData = new FsImageLoader.Builder()
+                    .build()
+                    .load(file);
+        }
+
+        FsImageProto.INodeSection.INode dirInode = fsImageData.getINodeFromPath("/datalake");
+        FsImageProto.INodeSection.INode fileInode = fsImageData.getINodeFromPath("/datalake/asset2/test_1KiB.img");
+        long dirPerm = dirInode.getDirectory().getPermission();
+        long filePerm = fileInode.getFile().getPermission();
+
+        // Construct a permission with the same user/group as dirPerm but a different mode
+        long sameOwnerDifferentMode = (dirPerm & ~0xFFFFL) | ((dirPerm & 0xFFFFL) ^ 0111L);
+        assertThat(sameOwnerDifferentMode).isNotEqualTo(dirPerm);
+
+        FsImageReporter.Report report = new FsImageReporter.Report(new Config());
+        try (FsImageReporter.OwnerStatsCache cache = new FsImageReporter.OwnerStatsCache(fsImageData, report)) {
+            FsImageReporter.OwnerStats first = cache.get(dirPerm);
+            FsImageReporter.OwnerStats second = cache.get(sameOwnerDifferentMode);
+            assertThat(second).isSameAs(first);
+            assertThat(first.userStats().userName)
+                    .isEqualTo(fsImageData.getPermissionStatus(dirPerm).getUserName());
+            assertThat(first.groupStats().groupName)
+                    .isEqualTo(fsImageData.getPermissionStatus(dirPerm).getGroupName());
+
+            FsImageReporter.OwnerStats fileOwner = cache.get(filePerm);
+            assertThat(fileOwner.userStats().userName)
+                    .isEqualTo(fsImageData.getPermissionStatus(filePerm).getUserName());
+            assertThat(fileOwner.groupStats().groupName)
+                    .isEqualTo(fsImageData.getPermissionStatus(filePerm).getGroupName());
+        }
+    }
 }
