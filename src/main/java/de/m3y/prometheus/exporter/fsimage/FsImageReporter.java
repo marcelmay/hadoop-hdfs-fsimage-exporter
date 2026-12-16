@@ -39,23 +39,16 @@ public class FsImageReporter {
 
     record HistogramMetricAdapter(Histogram.Child child) implements MetricAdapter {
         @Override
-            public void observe(long metricValue) {
-                child.observe(metricValue);
-            }
-
-            @Override
-            public long count() {
-                return (long) sum(child.get().buckets);
-            }
-
-            private static double sum(double[] doubles) {
-                double s = 0;
-                for (double d : doubles) {
-                    s += d;
-                }
-                return s;
-            }
+        public void observe(long metricValue) {
+            child.observe(metricValue);
         }
+
+        @Override
+        public long count() {
+            double[] buckets = child.get().buckets;
+            return buckets.length == 0 ? 0L : (long) buckets[buckets.length - 1];
+        }
+    }
 
     record SummaryMetricAdapter(Summary.Child child) implements MetricAdapter {
         @Override

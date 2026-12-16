@@ -2,6 +2,8 @@ package de.m3y.prometheus.exporter.fsimage;
 
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
+import io.prometheus.client.Histogram;
+import io.prometheus.client.Summary;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -76,5 +78,40 @@ public class FsImageReporterTest {
         FsImageReporter.Report report = FsImageReporter.computeStatsReport(fsImageData, config);
         assertThat(report.pathStats).containsOnlyKeys("/datalake/asset2");
         assertThat(report.pathStats.get("/datalake/asset2").sumDirectories.longValue()).isZero();
+    }
+
+    @Test
+    public void testHistogramMetricAdapterCount() {
+        Histogram histogram = Histogram.build()
+                .name("test_histogram_count")
+                .help("Test histogram")
+                .buckets(10, 100, 1000)
+                .create();
+        FsImageReporter.MetricAdapter adapter = new FsImageReporter.HistogramMetricAdapter(histogram.labels());
+
+        assertThat(adapter.count()).isZero();
+
+        adapter.observe(5);
+        adapter.observe(50);
+        adapter.observe(500);
+        adapter.observe(5000);
+
+        assertThat(adapter.count()).isEqualTo(4L);
+    }
+
+    @Test
+    public void testSummaryMetricAdapterCount() {
+        Summary summary = Summary.build()
+                .name("test_summary_count")
+                .help("Test summary")
+                .create();
+        FsImageReporter.MetricAdapter adapter = new FsImageReporter.SummaryMetricAdapter(summary.labels());
+
+        assertThat(adapter.count()).isZero();
+
+        adapter.observe(5);
+        adapter.observe(50);
+
+        assertThat(adapter.count()).isEqualTo(2L);
     }
 }
