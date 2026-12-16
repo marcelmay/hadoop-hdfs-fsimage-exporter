@@ -26,86 +26,6 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 class FsImageUpdateHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageUpdateHandler.class);
-    private static final String METRIC_POSTFIX_DIRS = "dirs";
-    private static final String METRIC_POSTFIX_BLOCKS = "blocks";
-    private static final String METRIC_POSTFIX_LINKS = "links";
-    static final String FSIZE = "fsize";
-    static final String CSIZE = "csize";
-    static final String REPLICATION = "replication";
-    static final String LABEL_USER_NAME = "user_name";
-
-    private static final String HELP_NUMBER_OF_SYM_LINKS = "Number of sym links.";
-    private static final String HELP_NUMBER_OF_DIRECTORIES = "Number of directories.";
-    private static final String HELP_NUMBER_OF_BLOCKS = "Number of blocks.";
-
-    static class FsMetrics {
-        private static final String[] EMPTY_LABEL_NAMES = new String[]{};
-        private final Gauge sumDirs;
-        private final Gauge sumLinks;
-        private final Gauge sumBlocks;
-
-        FsMetrics(String prefix, String[] labelNames) {
-            sumDirs = Gauge.build()
-                    .name(prefix + METRIC_POSTFIX_DIRS)
-                    .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_DIRECTORIES).create();
-            sumLinks = Gauge.build()
-                    .name(prefix + METRIC_POSTFIX_LINKS)
-                    .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_SYM_LINKS).create();
-            sumBlocks = Gauge.build()
-                    .name(prefix + METRIC_POSTFIX_BLOCKS)
-                    .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_BLOCKS).create();
-        }
-
-        FsMetrics(String prefix) {
-            this(prefix, EMPTY_LABEL_NAMES);
-        }
-
-        void update(FsImageReporter.AbstractFileSystemStats fsStats, String... labelValues) {
-            if (null == labelValues || labelValues.length == 0) {
-                sumDirs.set(fsStats.sumDirectories.doubleValue());
-                sumLinks.set(fsStats.sumSymLinks.doubleValue());
-                sumBlocks.set(fsStats.sumBlocks.doubleValue());
-            } else {
-                sumDirs.labels(labelValues).set(fsStats.sumDirectories.doubleValue());
-                sumLinks.labels(labelValues).set(fsStats.sumSymLinks.doubleValue());
-                sumBlocks.labels(labelValues).set(fsStats.sumBlocks.doubleValue());
-            }
-        }
-
-        void collect(List<Collector.MetricFamilySamples> mfs) {
-            mfs.addAll(sumDirs.collect());
-            mfs.addAll(sumBlocks.collect());
-            mfs.addAll(sumLinks.collect());
-        }
-    }
-
-    private final FsMetrics overall = new FsMetrics(FsImageCollector.METRIC_PREFIX);
-
-    // By user
-    static final String METRIC_PREFIX_USER = FsImageCollector.METRIC_PREFIX + "user_";
-    private final FsMetrics userFsMetrics = new FsMetrics(FsImageCollector.METRIC_PREFIX + "user_",
-            new String[]{LABEL_USER_NAME});
-
-    // By group
-    static final String METRIC_PREFIX_GROUP = FsImageCollector.METRIC_PREFIX + "group_";
-    static final String LABEL_GROUP_NAME = "group_name";
-    private final FsMetrics groupFsMetrics = new FsMetrics(METRIC_PREFIX_GROUP,
-            new String[]{LABEL_GROUP_NAME});
-
-    // By path
-    static final String METRIC_PREFIX_PATH = FsImageCollector.METRIC_PREFIX + "path_";
-    static final String LABEL_PATH = "path";
-    private final FsMetrics pathFsMetrics = new FsMetrics(METRIC_PREFIX_PATH,
-            new String[]{LABEL_PATH});
-
-    // By path set
-    static final String METRIC_PREFIX_PATH_SET = FsImageCollector.METRIC_PREFIX + "path_set_";
-    static final String LABEL_PATH_SET = "path_set";
-    private final FsMetrics pathSetFsMetrics = new FsMetrics(METRIC_PREFIX_PATH_SET,
-            new String[]{LABEL_PATH_SET});
 
     private final Summary metricLoadDuration = Summary.build()
             .name(FsImageCollector.METRIC_PREFIX + "load_duration_seconds")
@@ -156,7 +76,7 @@ class FsImageUpdateHandler {
         FsImageReporter.Report currentReport = getFsImageReport();
         boolean hasError;
         if (null != currentReport) {
-            updateMetricsFromReport(mfs, currentReport);
+            currentReport.collect(mfs);
             hasError = currentReport.error;
         } else {
             hasError = true;
@@ -172,44 +92,6 @@ class FsImageUpdateHandler {
 
         return hasError;
     }
-
-    private void updateMetricsFromReport(List<Collector.MetricFamilySamples> mfs,
-                                         FsImageReporter.Report currentReport) {
-        // Overall stats
-        overall.update(currentReport.overallStats);
-        overall.collect(mfs);
-
-        // User stats
-        for (FsImageReporter.UserStats userStat : currentReport.userStats.values()) {
-            userFsMetrics.update(userStat, userStat.userName);
-        }
-        userFsMetrics.collect(mfs);
-
-        // Group stats
-        for (FsImageReporter.GroupStats groupStat : currentReport.groupStats.values()) {
-            groupFsMetrics.update(groupStat, groupStat.groupName);
-        }
-        groupFsMetrics.collect(mfs);
-
-        // Path stats
-        if (currentReport.hasPathStats()) {
-            for (FsImageReporter.PathStats pathStat : currentReport.pathStats.values()) {
-                pathFsMetrics.update(pathStat, pathStat.path);
-            }
-            pathFsMetrics.collect(mfs);
-        }
-
-        // Path set stats
-        if (currentReport.hasPathSetStats()) {
-            for (FsImageReporter.PathStats pathStat : currentReport.pathSetStats.values()) {
-                pathSetFsMetrics.update(pathStat, pathStat.path);
-            }
-            pathSetFsMetrics.collect(mfs);
-        }
-
-        currentReport.collect(mfs);
-    }
-
 
     boolean onFsImageChange(File fsImageFile) {
         lock.lock();

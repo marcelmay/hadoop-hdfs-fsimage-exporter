@@ -2,18 +2,22 @@ package de.m3y.prometheus.exporter.fsimage;
 
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
+import io.prometheus.client.Collector;
 import io.prometheus.client.Histogram;
 import io.prometheus.client.Summary;
 import org.junit.Test;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 public class FsImageReporterTest {
 
@@ -113,5 +117,33 @@ public class FsImageReporterTest {
         adapter.observe(50);
 
         assertThat(adapter.count()).isEqualTo(2L);
+    }
+
+    @Test
+    public void testReportCollectReturnsPreCollectedSamples() throws IOException {
+        final FsImageData fsImageData;
+        try (RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r")) {
+            fsImageData = new FsImageLoader.Builder()
+                    .build()
+                    .load(file);
+        }
+
+        FsImageReporter.Report report = FsImageReporter.computeStatsReport(fsImageData, new Config());
+
+        List<Collector.MetricFamilySamples> first = new ArrayList<>();
+        List<Collector.MetricFamilySamples> second = new ArrayList<>();
+        report.collect(first);
+        report.collect(second);
+
+        assertThat(first).isNotEmpty().hasSameSizeAs(second);
+        for (int i = 0; i < first.size(); i++) {
+            assertThat(first.get(i)).isSameAs(second.get(i));
+        }
+    }
+
+    @Test
+    public void testUnfinalizedReportCollectThrows() {
+        FsImageReporter.Report unfinalized = new FsImageReporter.Report(new Config());
+        assertThatIllegalStateException().isThrownBy(() -> unfinalized.collect(new ArrayList<>()));
     }
 }
