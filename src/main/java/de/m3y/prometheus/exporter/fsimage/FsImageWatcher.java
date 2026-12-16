@@ -7,7 +7,7 @@ import java.io.File;
 import java.io.FilenameFilter;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -17,7 +17,7 @@ public class FsImageWatcher implements Runnable {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageWatcher.class);
     private final File fsImageDir;
     private File latestFsImageFile;
-    private final Consumer<File> changeHandler;
+    private final Predicate<File> changeHandler;
 
     /**
      * Filters fsimage names.
@@ -38,7 +38,7 @@ public class FsImageWatcher implements Runnable {
      */
     static final Comparator<File> FSIMAGE_FILENAME_COMPARATOR = (o1, o2) -> o2.getName().compareTo(o1.getName());
 
-    public FsImageWatcher(File fsImageDir, Consumer<File> changeHandler) {
+    public FsImageWatcher(File fsImageDir, Predicate<File> changeHandler) {
         this.changeHandler = changeHandler;
         this.fsImageDir = fsImageDir;
 
@@ -59,14 +59,17 @@ public class FsImageWatcher implements Runnable {
                 LOGGER.debug("Detected changes (old={}, new={})",
                         null == latestFsImageFile ? "" : latestFsImageFile.getAbsoluteFile(),
                         fsImageFile.getAbsoluteFile());
-                latestFsImageFile = fsImageFile;
-                // Notify
-                changeHandler.accept(fsImageFile);
+                // Notify and only record as latest on success so transient failures are retried
+                if (changeHandler.test(fsImageFile)) {
+                    latestFsImageFile = fsImageFile;
+                }
             } else {
                 LOGGER.debug("Skipping previously discovered {}", fsImageFile.getAbsoluteFile());
             }
         } catch (IllegalArgumentException | IllegalStateException ex) {
             LOGGER.warn("Can not detect fsimage file : {}", ex.getMessage());
+        } catch (Exception ex) {
+            LOGGER.error("Unexpected error while watching fsimage directory {}", fsImageDir.getAbsolutePath(), ex);
         }
     }
 

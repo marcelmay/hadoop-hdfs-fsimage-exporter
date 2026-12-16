@@ -72,6 +72,7 @@ public class ConfigHttpHandler implements com.sun.net.httpserver.HttpHandler {
             buf.append("</ul></li>");
         }
         buf.append("<li>skipFileDistributionForPathSetStats : ").append(config.isSkipFileDistributionForPathSetStats()).append("</li>");
+        buf.append("<li>initialLoadWaitTimeoutSeconds : ").append(config.getInitialLoadWaitTimeoutSeconds()).append("</li>");
         buf.append(
                 "</ul></body>\n"
                         + "</html>");

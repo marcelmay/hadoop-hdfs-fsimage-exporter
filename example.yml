@@ -31,3 +31,5 @@ pathSets:
 skipFileDistributionForPathSetStats : true
 # Configure file size distribution buckets, supporting IEC units of KiB, MiB, GiB, TiB, PiB
 fileSizeDistributionBuckets: ['0','1MiB', '32MiB', '64MiB', '128MiB', '1GiB', '10GiB']
+# Max seconds a scrape waits for the initial FSImage load before returning operational metrics only (default: 2, 0 = do not wait)
+initialLoadWaitTimeoutSeconds: 2

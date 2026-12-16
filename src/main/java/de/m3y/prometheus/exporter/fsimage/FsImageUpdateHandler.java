@@ -133,9 +133,17 @@ class FsImageUpdateHandler {
     private final Condition reportUpdated = lock.newCondition();
     private final AtomicReference<FsImageReporter.Report> report = new AtomicReference<>();
     private final Config config;
+    private final long initialReportWaitTimeoutNanos;
+    private volatile boolean lastLoadFailed;
+    private volatile boolean closed;
 
     public FsImageUpdateHandler(Config config) {
+        this(config, config.getInitialLoadWaitTimeoutSeconds(), TimeUnit.SECONDS);
+    }
+
+    FsImageUpdateHandler(Config config, long initialReportWaitTimeout, TimeUnit unit) {
         this.config = config;
+        this.initialReportWaitTimeoutNanos = unit.toNanos(initialReportWaitTimeout);
     }
 
     /**
@@ -146,7 +154,13 @@ class FsImageUpdateHandler {
      */
     public boolean collectFsImageSamples(List<Collector.MetricFamilySamples> mfs) {
         FsImageReporter.Report currentReport = getFsImageReport();
-        updateMetricsFromReport(mfs, currentReport);
+        boolean hasError;
+        if (null != currentReport) {
+            updateMetricsFromReport(mfs, currentReport);
+            hasError = currentReport.error;
+        } else {
+            hasError = true;
+        }
 
         mfs.addAll(metricLoadDuration.collect());
         mfs.addAll(metricVisitDuration.collect());
@@ -156,7 +170,7 @@ class FsImageUpdateHandler {
         mfs.addAll(metricLoadFileMtime.collect());
         mfs.addAll(metricLoadTxId.collect());
 
-        return currentReport.error;
+        return hasError;
     }
 
     private void updateMetricsFromReport(List<Collector.MetricFamilySamples> mfs,
@@ -197,10 +211,9 @@ class FsImageUpdateHandler {
     }
 
 
-    void onFsImageChange(File fsImageFile) {
+    boolean onFsImageChange(File fsImageFile) {
+        lock.lock();
         try {
-            lock.lock();
-
             // Load new fsimage ...
             FsImageData fsImageData = loadFsImage(fsImageFile);
 
@@ -210,6 +223,7 @@ class FsImageUpdateHandler {
                 newReport = FsImageReporter.computeStatsReport(fsImageData, config);
             }
             report.set(newReport);
+            lastLoadFailed = false;
             metricLoadSize.set(fsImageFile.length());
             long lastModifiedMillis = fsImageFile.lastModified();
             if (lastModifiedMillis > 0L) {
@@ -218,9 +232,13 @@ class FsImageUpdateHandler {
             parseTxId(fsImageFile).ifPresent(metricLoadTxId::set);
             metricLastLoadTimestamp.setToCurrentTime();
             reportUpdated.signalAll(); // Notify any waits
+            return !newReport.error;
         } catch (Exception e) {
+            lastLoadFailed = true;
             metricLoadErrors.inc();
             LOGGER.error("Can not load FSImage {}", fsImageFile, e);
+            reportUpdated.signalAll(); // Wake waiters so initial scrape does not hang on failure
+            return false;
         } finally {
             lock.unlock();
         }
@@ -246,26 +264,67 @@ class FsImageUpdateHandler {
     /**
      * Gets the current report.
      * <p>
-     * Blocks if the current report has never been computed before and is still pending / in computation
+     * Waits up to the configured timeout if the current report has never been computed before and is still pending /
+     * in computation. Returns immediately if initial loading failed, the handler was closed, or the thread is
+     * interrupted.
      *
-     * @return the current FSImage report, or null on computation error
+     * @return the current FSImage report, or null if no report is available yet or initial loading failed
      * @see #onFsImageChange(File)
      */
     FsImageReporter.Report getFsImageReport() {
-        // Use the current report if exists, otherwise wait
-        if (null == report.get()) {
-            // Blocks till there is a computed report
-            lock.lock();
-            try {
-                while (null == report.get()) {
-                    reportUpdated.awaitUninterruptibly();
+        FsImageReporter.Report currentReport = report.get();
+        if (null != currentReport || lastLoadFailed || closed) {
+            return currentReport;
+        }
+
+        long remainingNanos = initialReportWaitTimeoutNanos;
+        if (remainingNanos <= 0L) {
+            return report.get();
+        }
+
+        long deadlineNanos = System.nanoTime() + remainingNanos;
+        boolean locked = false;
+        try {
+            locked = lock.tryLock(remainingNanos, TimeUnit.NANOSECONDS);
+            if (!locked) {
+                LOGGER.warn("Timed out waiting for initial FSImage report");
+                return report.get();
+            }
+            while (null == report.get() && !lastLoadFailed && !closed) {
+                remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    LOGGER.warn("Timed out waiting for initial FSImage report");
+                    break;
                 }
-            } finally {
+                reportUpdated.awaitNanos(remainingNanos);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.warn("Interrupted while waiting for initial FSImage report");
+        } finally {
+            if (locked) {
                 lock.unlock();
             }
         }
 
         return report.get();
+    }
+
+    void shutdown() {
+        closed = true;
+        boolean locked = false;
+        try {
+            locked = lock.tryLock(50, TimeUnit.MILLISECONDS);
+            if (locked) {
+                reportUpdated.signalAll();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            if (locked) {
+                lock.unlock();
+            }
+        }
     }
 
     static OptionalLong parseTxId(File fsImageFile) {

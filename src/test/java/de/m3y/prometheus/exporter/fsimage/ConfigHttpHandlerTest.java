@@ -50,7 +50,8 @@ public class ConfigHttpHandlerTest {
                     .contains("skipFileDistributionForGroupStats : true")
                     .contains("skipFileDistributionForUserStats : false")
                     .contains("skipFileDistributionForPathStats : true")
-                    .contains("skipFileDistributionForPathSetStats : true");
+                    .contains("skipFileDistributionForPathSetStats : true")
+                    .contains("initialLoadWaitTimeoutSeconds : " + Config.DEFAULT_INITIAL_LOAD_WAIT_TIMEOUT_SECONDS);
         } finally {
             server.stop(0);
         }

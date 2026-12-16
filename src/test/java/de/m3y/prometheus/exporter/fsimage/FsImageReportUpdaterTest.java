@@ -5,10 +5,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.prometheus.client.Collector;
 import org.junit.Test;
@@ -66,7 +70,7 @@ public class FsImageReportUpdaterTest {
         FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
 
         final File validFsImage = new File("src/test/resources/fsimage_0001");
-        fsImageReportUpdater.onFsImageChange(validFsImage);
+        assertThat(fsImageReportUpdater.onFsImageChange(validFsImage)).isTrue();
 
         List<Collector.MetricFamilySamples> initialMfs = new ArrayList<>();
         fsImageReportUpdater.collectFsImageSamples(initialMfs);
@@ -80,7 +84,7 @@ public class FsImageReportUpdaterTest {
         corruptFsImage.deleteOnExit();
         Files.writeString(corruptFsImage.toPath(), "not-a-valid-fsimage");
 
-        fsImageReportUpdater.onFsImageChange(corruptFsImage);
+        assertThat(fsImageReportUpdater.onFsImageChange(corruptFsImage)).isFalse();
 
         List<Collector.MetricFamilySamples> afterFailureMfs = new ArrayList<>();
         boolean hasReportError = fsImageReportUpdater.collectFsImageSamples(afterFailureMfs);
@@ -101,6 +105,110 @@ public class FsImageReportUpdaterTest {
         assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_file_size_bytes"))
                 .hasTypeOfGauge()
                 .hasSampleValue(2420.0);
+    }
+
+    @Test(timeout = 2000L)
+    public void testInitialLoadFailureWakesWaitersAndRecoversOnRetry() throws Exception {
+        Config config = new Config();
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 5, TimeUnit.SECONDS);
+
+        File tempDir = Files.createTempDirectory("fsimage_initial_fail").toFile();
+        tempDir.deleteOnExit();
+        File corruptFsImage = new File(tempDir, "fsimage_0001");
+        corruptFsImage.deleteOnExit();
+        Files.writeString(corruptFsImage.toPath(), "not-a-valid-fsimage");
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<FsImageReporter.Report> waitingScrape = executor.submit(handler::getFsImageReport);
+            assertThat(waitingScrape.isDone()).isFalse();
+
+            assertThat(handler.onFsImageChange(corruptFsImage)).isFalse();
+
+            // Waiter must wake up promptly with null instead of hanging
+            assertThat(waitingScrape.get(1, TimeUnit.SECONDS)).isNull();
+        }
+
+        // Subsequent scrape returns immediately with error=true and still exposes operational metrics
+        List<Collector.MetricFamilySamples> failedMfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(failedMfs)).isTrue();
+        assertThat(getMetricFamilySamples(failedMfs, "fsimage_load_errors"))
+                .hasTypeOfCounter()
+                .hasSampleValue(1.0);
+
+        // Recovery on subsequent valid load
+        File validFsImage = new File("src/test/resources/fsimage_0001");
+        assertThat(handler.onFsImageChange(validFsImage)).isTrue();
+
+        List<Collector.MetricFamilySamples> recoveredMfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(recoveredMfs)).isFalse();
+        assertThat(recoveredMfs).hasSize(24);
+        assertThat(getMetricFamilySamples(recoveredMfs, "fsimage_load_errors"))
+                .hasTypeOfCounter()
+                .hasSampleValue(1.0);
+    }
+
+    @Test(timeout = 2000L)
+    public void testGetReportReturnsImmediatelyWhenWaitTimeoutIsZero() {
+        Config config = new Config();
+        config.setInitialLoadWaitTimeoutSeconds(0);
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
+
+        assertThat(handler.getFsImageReport()).isNull();
+        List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(mfs)).isTrue();
+        assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
+                .hasTypeOfCounter()
+                .hasSampleValue(0.0);
+    }
+
+    @Test(timeout = 2000L)
+    public void testGetReportTimesOutWhenNoSnapshotArrives() {
+        Config config = new Config();
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 50, TimeUnit.MILLISECONDS);
+
+        List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
+        assertThat(handler.collectFsImageSamples(mfs)).isTrue();
+        assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
+                .hasTypeOfCounter()
+                .hasSampleValue(0.0);
+    }
+
+    @Test(timeout = 2000L)
+    public void testGetReportIsInterruptible() throws InterruptedException {
+        Config config = new Config();
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 5, TimeUnit.SECONDS);
+
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<FsImageReporter.Report> result = new AtomicReference<>();
+        AtomicBoolean wasInterrupted = new AtomicBoolean(false);
+
+        Thread t = new Thread(() -> {
+            started.countDown();
+            result.set(handler.getFsImageReport());
+            wasInterrupted.set(Thread.currentThread().isInterrupted());
+        });
+        t.start();
+        assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
+        t.interrupt();
+        t.join(1000L);
+
+        assertThat(t.isAlive()).isFalse();
+        assertThat(result.get()).isNull();
+        assertThat(wasInterrupted.get()).isTrue();
+    }
+
+    @Test(timeout = 2000L)
+    public void testShutdownWakesWaitingThreads() throws Exception {
+        Config config = new Config();
+        FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 5, TimeUnit.SECONDS);
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<FsImageReporter.Report> waiting = executor.submit(handler::getFsImageReport);
+            assertThat(waiting.isDone()).isFalse();
+
+            handler.shutdown();
+            assertThat(waiting.get(1, TimeUnit.SECONDS)).isNull();
+        }
     }
 
     @Test

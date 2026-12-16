@@ -121,6 +121,9 @@ When running the docker image via Maven, docker will mount the projects' src/tes
     
   # Skip file size distribution for path sets based stats
   skipFileDistributionForPathSetStats : true
+
+  # Max seconds a scrape waits for the initial FSImage load before returning operational metrics only (default: 2, 0 = do not wait)
+  initialLoadWaitTimeoutSeconds : 2
   ```
   Note that the flag toggling file size distribution switches between [Summary](https://github.com/prometheus/client_java#summary) (few time series)
   and [Histogram](https://github.com/prometheus/client_java#histogram) (many time series)

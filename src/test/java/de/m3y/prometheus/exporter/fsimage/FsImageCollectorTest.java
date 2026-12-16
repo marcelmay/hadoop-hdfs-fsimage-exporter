@@ -3,6 +3,9 @@ package de.m3y.prometheus.exporter.fsimage;
 import io.prometheus.client.Collector;
 import org.junit.Test;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -138,5 +141,30 @@ public class FsImageCollectorTest {
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> new FsImageCollector(nonExistentConfig))
                 .withMessageContaining("does not exist");
+    }
+
+    @Test(timeout = 5000L)
+    public void testCollectWhenInitialLoadFails() throws IOException {
+        File tempDir = Files.createTempDirectory("collectorInitialFail").toFile();
+        tempDir.deleteOnExit();
+        File corruptFsImage = new File(tempDir, "fsimage_0001");
+        corruptFsImage.deleteOnExit();
+        Files.writeString(corruptFsImage.toPath(), "corrupt-fsimage-content");
+
+        Config config = new Config();
+        config.setFsImagePath(tempDir.getAbsolutePath());
+        try (FsImageCollector fsImageCollector = new FsImageCollector(config)) {
+            final List<Collector.MetricFamilySamples> metricFamilySamples = fsImageCollector.collect();
+
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_scrape_requests"))
+                    .hasTypeOfCounter()
+                    .hasSampleValue(1.0);
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_scrape_errors"))
+                    .hasTypeOfCounter()
+                    .hasSampleValue(1.0);
+            assertThat(getMetricFamilySamples(metricFamilySamples, "fsimage_load_errors"))
+                    .hasTypeOfCounter()
+                    .hasSampleValue(1.0);
+        }
     }
 }
