@@ -2,9 +2,13 @@ package de.m3y.prometheus.exporter.fsimage;
 
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
+import de.m3y.hadoop.hdfs.hfsa.util.FsUtil;
 import io.prometheus.client.Collector;
 import io.prometheus.client.Histogram;
 import io.prometheus.client.Summary;
+import org.apache.hadoop.hdfs.protocol.SystemErasureCodingPolicies;
+import org.apache.hadoop.hdfs.protocol.proto.HdfsProtos;
+import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -145,5 +149,37 @@ public class FsImageReporterTest {
     public void testUnfinalizedReportCollectThrows() {
         FsImageReporter.Report unfinalized = new FsImageReporter.Report(new Config());
         assertThatIllegalStateException().isThrownBy(() -> unfinalized.collect(new ArrayList<>()));
+    }
+
+    @Test
+    public void testGetConsumedFileSizeMatchesFsUtil() {
+        FsImageProto.INodeSection.INodeFile replicatedFile = FsImageProto.INodeSection.INodeFile.newBuilder()
+                .setReplication(3)
+                .addBlocks(HdfsProtos.BlockProto.newBuilder().setBlockId(1).setGenStamp(1).setNumBytes(1024).build())
+                .addBlocks(HdfsProtos.BlockProto.newBuilder().setBlockId(2).setGenStamp(1).setNumBytes(2048).build())
+                .build();
+        long replicatedFileSize = FsUtil.getFileSize(replicatedFile);
+        assertThat(replicatedFileSize).isEqualTo(3072L);
+        assertThat(FsImageReporter.getConsumedFileSize(replicatedFile, replicatedFileSize))
+                .isEqualTo(FsUtil.getConsumedFileSize(replicatedFile))
+                .isEqualTo(9216L);
+
+        FsImageProto.INodeSection.INodeFile emptyFile = FsImageProto.INodeSection.INodeFile.newBuilder()
+                .setReplication(3)
+                .build();
+        long emptyFileSize = FsUtil.getFileSize(emptyFile);
+        assertThat(FsImageReporter.getConsumedFileSize(emptyFile, emptyFileSize))
+                .isEqualTo(FsUtil.getConsumedFileSize(emptyFile))
+                .isZero();
+
+        byte ecPolicyId = SystemErasureCodingPolicies.getPolicies().getFirst().getId();
+        FsImageProto.INodeSection.INodeFile ecFile = FsImageProto.INodeSection.INodeFile.newBuilder()
+                .setErasureCodingPolicyID(ecPolicyId)
+                .addBlocks(HdfsProtos.BlockProto.newBuilder().setBlockId(3).setGenStamp(1).setNumBytes(2_000_000).build())
+                .build();
+        long ecFileSize = FsUtil.getFileSize(ecFile);
+        assertThat(FsImageReporter.getConsumedFileSize(ecFile, ecFileSize))
+                .isEqualTo(FsUtil.getConsumedFileSize(ecFile))
+                .isGreaterThan(ecFileSize);
     }
 }
