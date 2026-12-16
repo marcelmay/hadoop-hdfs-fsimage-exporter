@@ -16,6 +16,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -333,7 +334,7 @@ public class FsImageReporter {
         Report report = new Report(config);
         final OverallStats overallStats = report.overallStats;
 
-        long t = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         new FsVisitor.Builder().parallel().visit(fsImageData, new FsVisitor() {
             @Override
             public void onFile(FsImageProto.INodeSection.INode inode, String path) {
@@ -404,7 +405,8 @@ public class FsImageReporter {
                 overallStats.sumSymLinks.increment();
             }
         });
-        LOG.info("Finished computing overall/group/user stats in {}ms", System.currentTimeMillis() - t);
+        LOG.info("Finished computing overall/group/user stats in {}ms",
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
         if (config.hasPaths()) {
             computePathStats(fsImageData, config, report);
         }
@@ -418,32 +420,35 @@ public class FsImageReporter {
     private static void computePathStats(FsImageData fsImageData, Config config, Report report) throws IOException {
         Set<String> expandedPaths = expandPaths(fsImageData, config.getPaths());
         LOG.info("Expanded paths {} for path stats {}", expandedPaths, config.getPaths());
-        long s = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         expandedPaths.parallelStream().forEach(p -> {
             try {
-                long t = System.currentTimeMillis();
+                long pathStartNanos = System.nanoTime();
                 final PathStats pathStats = report.pathStats.computeIfAbsent(p, report.createPathStat);
                 new FsVisitor.Builder().visit(fsImageData, new PathStatVisitor(pathStats), p);
                 // Subtract start dir, as only child dirs count
                 pathStats.sumDirectories.decrement();
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("Finished path stat for {} with {} total number of files in {}ms",
-                            p, pathStats.fileSize.count(), System.currentTimeMillis() - t);
+                            p, pathStats.fileSize.count(),
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pathStartNanos));
                 }
             } catch (IOException e) {
                 LOG.error("Can not traverse {}", p, e);
                 report.error = true;
             }
         });
-        LOG.info("Finished {} path stats in {}ms", report.pathStats.size(), System.currentTimeMillis() - s);
+        LOG.info("Finished {} path stats in {}ms", report.pathStats.size(),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
     }
 
     private static void computePathSetStatsParallel(FsImageData fsImageData, Config config, Report report) {
-        long s = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         config.getPathSets().entrySet().parallelStream().forEach(entry ->
                 computePathSetStats(fsImageData, entry, report)
         );
-        LOG.info("Finished {} path set stats in {}ms", report.pathSetStats.size(), System.currentTimeMillis() - s);
+        LOG.info("Finished {} path set stats in {}ms", report.pathSetStats.size(),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
     }
 
     private static void computePathSetStats(FsImageData fsImageData, Map.Entry<String, List<String>> entry, Report report) {
@@ -451,7 +456,7 @@ public class FsImageReporter {
         try {
             Set<String> expandedPaths = expandPaths(fsImageData, entry.getValue());
             LOG.info("Expanded paths {} for path set stats {}", expandedPaths, entry.getKey());
-            long t = System.currentTimeMillis();
+            long startNanos = System.nanoTime();
             final PathStats pathStats = report.pathSetStats.computeIfAbsent(entry.getKey(), report.createPathSetStat);
             final PathStatVisitor visitor = new PathStatVisitor(pathStats);
             for (String path : expandedPaths) {
@@ -461,7 +466,8 @@ public class FsImageReporter {
             pathStats.sumDirectories.add(-expandedPaths.size());
             if (LOG.isDebugEnabled()) {
                 LOG.debug("Finished path set stat for {} with {} total number of files in {}ms",
-                        entry.getKey(), pathStats.fileSize.count(), System.currentTimeMillis() - t);
+                        entry.getKey(), pathStats.fileSize.count(),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
             }
         } catch (IOException e) {
             LOG.error("Can not traverse path set {} using paths {}", entry.getKey(), entry.getValue(), e);

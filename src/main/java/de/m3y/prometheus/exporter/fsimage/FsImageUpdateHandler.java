@@ -3,6 +3,7 @@ package de.m3y.prometheus.exporter.fsimage;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
 import io.prometheus.client.Collector;
+import io.prometheus.client.Counter;
 import io.prometheus.client.Gauge;
 import io.prometheus.client.Summary;
 import org.slf4j.Logger;
@@ -12,6 +13,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.List;
+import java.util.OptionalLong;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -113,6 +116,18 @@ class FsImageUpdateHandler {
     private final Gauge metricLoadSize = Gauge.build()
             .name(FsImageCollector.METRIC_PREFIX + "load_file_size_bytes")
             .help("Size of raw FSImage").create();
+    private final Counter metricLoadErrors = Counter.build()
+            .name(FsImageCollector.METRIC_PREFIX + "load_errors_total")
+            .help("Counts failed FSImage load/update attempts.").create();
+    private final Gauge metricLastLoadTimestamp = Gauge.build()
+            .name(FsImageCollector.METRIC_PREFIX + "last_load_timestamp_seconds")
+            .help("Unix timestamp in seconds of the last successful FSImage load and stats computation.").create();
+    private final Gauge metricLoadFileMtime = Gauge.build()
+            .name(FsImageCollector.METRIC_PREFIX + "load_file_mtime_seconds")
+            .help("Last modification time of the loaded FSImage file in Unix epoch seconds.").create();
+    private final Gauge metricLoadTxId = Gauge.build()
+            .name(FsImageCollector.METRIC_PREFIX + "load_txid")
+            .help("Transaction ID (txid) of the loaded FSImage snapshot.").create();
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition reportUpdated = lock.newCondition();
@@ -136,6 +151,10 @@ class FsImageUpdateHandler {
         mfs.addAll(metricLoadDuration.collect());
         mfs.addAll(metricVisitDuration.collect());
         mfs.addAll(metricLoadSize.collect());
+        mfs.addAll(metricLoadErrors.collect());
+        mfs.addAll(metricLastLoadTimestamp.collect());
+        mfs.addAll(metricLoadFileMtime.collect());
+        mfs.addAll(metricLoadTxId.collect());
 
         return currentReport.error;
     }
@@ -186,11 +205,21 @@ class FsImageUpdateHandler {
             FsImageData fsImageData = loadFsImage(fsImageFile);
 
             // ... compute stats
+            FsImageReporter.Report newReport;
             try (Summary.Timer timer = metricVisitDuration.startTimer()) {
-                report.set(FsImageReporter.computeStatsReport(fsImageData, config));
+                newReport = FsImageReporter.computeStatsReport(fsImageData, config);
             }
+            report.set(newReport);
+            metricLoadSize.set(fsImageFile.length());
+            long lastModifiedMillis = fsImageFile.lastModified();
+            if (lastModifiedMillis > 0L) {
+                metricLoadFileMtime.set(lastModifiedMillis / 1000.0);
+            }
+            parseTxId(fsImageFile).ifPresent(metricLoadTxId::set);
+            metricLastLoadTimestamp.setToCurrentTime();
             reportUpdated.signalAll(); // Notify any waits
         } catch (Exception e) {
+            metricLoadErrors.inc();
             LOGGER.error("Can not load FSImage {}", fsImageFile, e);
         } finally {
             lock.unlock();
@@ -198,10 +227,8 @@ class FsImageUpdateHandler {
     }
 
     private FsImageData loadFsImage(File fsImageFile) throws IOException {
-        metricLoadSize.set(fsImageFile.length());
-
         try (RandomAccessFile raFile = new RandomAccessFile(fsImageFile, "r")) {
-            long time = System.currentTimeMillis();
+            long startNanos = System.nanoTime();
             try (Summary.Timer timer = metricLoadDuration.startTimer()) {
                 final FsImageData fsImageData = new FsImageLoader.Builder()
                         .parallel().build()
@@ -209,7 +236,7 @@ class FsImageUpdateHandler {
                 if (LOGGER.isInfoEnabled()) {
                     LOGGER.info("Loaded {} with {}MiB in {}ms", fsImageFile.getAbsoluteFile(),
                             String.format("%.1f", fsImageFile.length() / 1024.0 / 1024.0),
-                            System.currentTimeMillis() - time);
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
                 }
                 return fsImageData;
             }
@@ -239,5 +266,17 @@ class FsImageUpdateHandler {
         }
 
         return report.get();
+    }
+
+    static OptionalLong parseTxId(File fsImageFile) {
+        String name = fsImageFile.getName();
+        if (FsImageWatcher.FSImageFilenameFilter.FS_IMAGE_PATTERN.matcher(name).matches()) {
+            try {
+                return OptionalLong.of(Long.parseLong(name.substring("fsimage_".length())));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Can not parse txid from FSImage filename {}", name, e);
+            }
+        }
+        return OptionalLong.empty();
     }
 }

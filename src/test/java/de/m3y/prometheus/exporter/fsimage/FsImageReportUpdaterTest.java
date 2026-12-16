@@ -1,6 +1,8 @@
 package de.m3y.prometheus.exporter.fsimage;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -11,6 +13,8 @@ import java.util.concurrent.Future;
 import io.prometheus.client.Collector;
 import org.junit.Test;
 
+import static de.m3y.prometheus.assertj.MetricFamilySamplesAssert.assertThat;
+import static de.m3y.prometheus.assertj.MetricFamilySamplesUtils.getMetricFamilySamples;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class FsImageReportUpdaterTest {
@@ -26,7 +30,9 @@ public class FsImageReportUpdaterTest {
 
             // Trigger report generation
             final File fsImageFile = new File("src/test/resources/fsimage_0001");
+            double beforeLoadSeconds = System.currentTimeMillis() / 1000.0;
             fsImageReportUpdater.onFsImageChange(fsImageFile);
+            double afterLoadSeconds = System.currentTimeMillis() / 1000.0;
 
             // Verify result
             final FsImageReporter.Report report = submit.get();
@@ -34,7 +40,74 @@ public class FsImageReportUpdaterTest {
 
             List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
             fsImageReportUpdater.collectFsImageSamples(mfs);
-            assertThat(mfs).hasSize(20);
+            assertThat(mfs).hasSize(24);
+
+            assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
+                    .hasTypeOfCounter()
+                    .hasSampleValue(0.0);
+            assertThat(getMetricFamilySamples(mfs, "fsimage_last_load_timestamp_seconds"))
+                    .hasTypeOfGauge()
+                    .hasSampleValue(da -> da.isBetween(beforeLoadSeconds, afterLoadSeconds));
+            assertThat(getMetricFamilySamples(mfs, "fsimage_load_file_mtime_seconds"))
+                    .hasTypeOfGauge()
+                    .hasSampleValue(fsImageFile.lastModified() / 1000.0);
+            assertThat(getMetricFamilySamples(mfs, "fsimage_load_txid"))
+                    .hasTypeOfGauge()
+                    .hasSampleValue(1.0);
+            assertThat(getMetricFamilySamples(mfs, "fsimage_load_file_size_bytes"))
+                    .hasTypeOfGauge()
+                    .hasSampleValue(2420.0);
         }
+    }
+
+    @Test
+    public void testLoadFailureIncrementsErrorsAndPreservesPreviousMetadata() throws IOException {
+        Config config = new Config();
+        FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
+
+        final File validFsImage = new File("src/test/resources/fsimage_0001");
+        fsImageReportUpdater.onFsImageChange(validFsImage);
+
+        List<Collector.MetricFamilySamples> initialMfs = new ArrayList<>();
+        fsImageReportUpdater.collectFsImageSamples(initialMfs);
+        double initialLastLoadTimestamp = getMetricFamilySamples(initialMfs, "fsimage_last_load_timestamp_seconds")
+                .samples.getFirst().value;
+
+        // Trigger a failing load with an invalid FSImage file
+        File tempDir = Files.createTempDirectory("fsimage_corrupt").toFile();
+        tempDir.deleteOnExit();
+        File corruptFsImage = new File(tempDir, "fsimage_9999");
+        corruptFsImage.deleteOnExit();
+        Files.writeString(corruptFsImage.toPath(), "not-a-valid-fsimage");
+
+        fsImageReportUpdater.onFsImageChange(corruptFsImage);
+
+        List<Collector.MetricFamilySamples> afterFailureMfs = new ArrayList<>();
+        boolean hasReportError = fsImageReportUpdater.collectFsImageSamples(afterFailureMfs);
+        assertThat(hasReportError).isFalse();
+
+        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_errors"))
+                .hasTypeOfCounter()
+                .hasSampleValue(1.0);
+        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_last_load_timestamp_seconds"))
+                .hasTypeOfGauge()
+                .hasSampleValue(initialLastLoadTimestamp);
+        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_file_mtime_seconds"))
+                .hasTypeOfGauge()
+                .hasSampleValue(validFsImage.lastModified() / 1000.0);
+        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_txid"))
+                .hasTypeOfGauge()
+                .hasSampleValue(1.0);
+        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_file_size_bytes"))
+                .hasTypeOfGauge()
+                .hasSampleValue(2420.0);
+    }
+
+    @Test
+    public void testParseTxId() {
+        assertThat(FsImageUpdateHandler.parseTxId(new File("fsimage_0001"))).hasValue(1L);
+        assertThat(FsImageUpdateHandler.parseTxId(new File("/tmp/fsimage_0000000001650677390"))).hasValue(1650677390L);
+        assertThat(FsImageUpdateHandler.parseTxId(new File("fsimage_0001._COPYING_"))).isEmpty();
+        assertThat(FsImageUpdateHandler.parseTxId(new File("not_an_fsimage"))).isEmpty();
     }
 }
