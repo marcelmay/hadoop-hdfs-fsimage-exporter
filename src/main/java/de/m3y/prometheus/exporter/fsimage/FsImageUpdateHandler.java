@@ -2,10 +2,12 @@ package de.m3y.prometheus.exporter.fsimage;
 
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
-import io.prometheus.client.Collector;
-import io.prometheus.client.Counter;
-import io.prometheus.client.Gauge;
-import io.prometheus.client.Summary;
+import io.prometheus.metrics.core.datapoints.Timer;
+import io.prometheus.metrics.core.metrics.Counter;
+import io.prometheus.metrics.core.metrics.Gauge;
+import io.prometheus.metrics.core.metrics.Summary;
+import io.prometheus.metrics.model.snapshots.MetricSnapshot;
+import io.prometheus.metrics.model.snapshots.Unit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,27 +29,42 @@ import java.util.concurrent.locks.ReentrantLock;
 class FsImageUpdateHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageUpdateHandler.class);
 
-    private final Summary metricLoadDuration = Summary.build()
+    private final Summary metricLoadDuration = Summary.builder()
             .name(FsImageCollector.METRIC_PREFIX + "load_duration_seconds")
-            .help("Time for loading/parsing FSImage").create();
-    private final Summary metricVisitDuration = Summary.build()
+            .unit(Unit.SECONDS)
+            .withoutExemplars()
+            .help("Time for loading/parsing FSImage")
+            .build();
+    private final Summary metricVisitDuration = Summary.builder()
             .name(FsImageCollector.METRIC_PREFIX + "compute_stats_duration_seconds")
-            .help("Time for computing stats for a loaded FSImage").create();
-    private final Gauge metricLoadSize = Gauge.build()
+            .unit(Unit.SECONDS)
+            .withoutExemplars()
+            .help("Time for computing stats for a loaded FSImage")
+            .build();
+    private final Gauge metricLoadSize = Gauge.builder()
             .name(FsImageCollector.METRIC_PREFIX + "load_file_size_bytes")
-            .help("Size of raw FSImage").create();
-    private final Counter metricLoadErrors = Counter.build()
+            .unit(Unit.BYTES)
+            .help("Size of raw FSImage")
+            .build();
+    private final Counter metricLoadErrors = Counter.builder()
             .name(FsImageCollector.METRIC_PREFIX + "load_errors_total")
-            .help("Counts failed FSImage load/update attempts.").create();
-    private final Gauge metricLastLoadTimestamp = Gauge.build()
+            .withoutExemplars()
+            .help("Counts failed FSImage load/update attempts.")
+            .build();
+    private final Gauge metricLastLoadTimestamp = Gauge.builder()
             .name(FsImageCollector.METRIC_PREFIX + "last_load_timestamp_seconds")
-            .help("Unix timestamp in seconds of the last successful FSImage load and stats computation.").create();
-    private final Gauge metricLoadFileMtime = Gauge.build()
+            .unit(Unit.SECONDS)
+            .help("Unix timestamp in seconds of the last successful FSImage load and stats computation.")
+            .build();
+    private final Gauge metricLoadFileMtime = Gauge.builder()
             .name(FsImageCollector.METRIC_PREFIX + "load_file_mtime_seconds")
-            .help("Last modification time of the loaded FSImage file in Unix epoch seconds.").create();
-    private final Gauge metricLoadTxId = Gauge.build()
+            .unit(Unit.SECONDS)
+            .help("Last modification time of the loaded FSImage file in Unix epoch seconds.")
+            .build();
+    private final Gauge metricLoadTxId = Gauge.builder()
             .name(FsImageCollector.METRIC_PREFIX + "load_txid")
-            .help("Transaction ID (txid) of the loaded FSImage snapshot.").create();
+            .help("Transaction ID (txid) of the loaded FSImage snapshot.")
+            .build();
 
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition reportUpdated = lock.newCondition();
@@ -67,28 +84,28 @@ class FsImageUpdateHandler {
     }
 
     /**
-     * Collects MFS.
+     * Collects metric snapshots.
      *
-     * @param mfs the sampled metrics
+     * @param snapshots the collected metric snapshots
      * @return true if error occurred
      */
-    public boolean collectFsImageSamples(List<Collector.MetricFamilySamples> mfs) {
+    public boolean collectFsImageSnapshots(List<MetricSnapshot> snapshots) {
         FsImageReporter.Report currentReport = getFsImageReport();
         boolean hasError;
         if (null != currentReport) {
-            currentReport.collect(mfs);
+            currentReport.collect(snapshots);
             hasError = currentReport.error;
         } else {
             hasError = true;
         }
 
-        mfs.addAll(metricLoadDuration.collect());
-        mfs.addAll(metricVisitDuration.collect());
-        mfs.addAll(metricLoadSize.collect());
-        mfs.addAll(metricLoadErrors.collect());
-        mfs.addAll(metricLastLoadTimestamp.collect());
-        mfs.addAll(metricLoadFileMtime.collect());
-        mfs.addAll(metricLoadTxId.collect());
+        snapshots.add(metricLoadDuration.collect());
+        snapshots.add(metricVisitDuration.collect());
+        snapshots.add(metricLoadSize.collect());
+        snapshots.add(metricLoadErrors.collect());
+        snapshots.add(metricLastLoadTimestamp.collect());
+        snapshots.add(metricLoadFileMtime.collect());
+        snapshots.add(metricLoadTxId.collect());
 
         return hasError;
     }
@@ -101,18 +118,21 @@ class FsImageUpdateHandler {
 
             // ... compute stats
             FsImageReporter.Report newReport;
-            try (Summary.Timer timer = metricVisitDuration.startTimer()) {
+            Timer timer = metricVisitDuration.startTimer();
+            try {
                 newReport = FsImageReporter.computeStatsReport(fsImageData, config);
+            } finally {
+                timer.observeDuration();
             }
             report.set(newReport);
             lastLoadFailed = false;
             metricLoadSize.set(fsImageFile.length());
             long lastModifiedMillis = fsImageFile.lastModified();
             if (lastModifiedMillis > 0L) {
-                metricLoadFileMtime.set(lastModifiedMillis / 1000.0);
+                metricLoadFileMtime.set(Unit.millisToSeconds(lastModifiedMillis));
             }
             parseTxId(fsImageFile).ifPresent(metricLoadTxId::set);
-            metricLastLoadTimestamp.setToCurrentTime();
+            metricLastLoadTimestamp.set(Unit.millisToSeconds(System.currentTimeMillis()));
             reportUpdated.signalAll(); // Notify any waits
             return !newReport.error;
         } catch (Exception e) {
@@ -129,7 +149,8 @@ class FsImageUpdateHandler {
     private FsImageData loadFsImage(File fsImageFile) throws IOException {
         try (RandomAccessFile raFile = new RandomAccessFile(fsImageFile, "r")) {
             long startNanos = System.nanoTime();
-            try (Summary.Timer timer = metricLoadDuration.startTimer()) {
+            Timer timer = metricLoadDuration.startTimer();
+            try {
                 final FsImageData fsImageData = new FsImageLoader.Builder()
                         .parallel().build()
                         .load(raFile);
@@ -139,6 +160,8 @@ class FsImageUpdateHandler {
                             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
                 }
                 return fsImageData;
+            } finally {
+                timer.observeDuration();
             }
         }
     }

@@ -1,7 +1,6 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import io.prometheus.client.CollectorRegistry;
-import org.junit.After;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -10,19 +9,15 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
+import static de.m3y.prometheus.assertj.PrometheusAssertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 public class WebServerTest {
 
-    @After
-    public void tearDown() {
-        CollectorRegistry.defaultRegistry.clear();
-    }
-
     @Test
     public void testStopBeforeConfigureIsSafe() {
-        WebServer server = new WebServer();
+        WebServer server = new WebServer(new PrometheusRegistry());
         server.stop();
     }
 
@@ -31,7 +26,7 @@ public class WebServerTest {
         Config invalidConfig = new Config();
         invalidConfig.setFsImagePath("src/test/resources/does-not-exist");
 
-        WebServer server = new WebServer();
+        WebServer server = new WebServer(new PrometheusRegistry());
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> server.configure(invalidConfig, "localhost", 0))
                 .withMessageContaining("does not exist");
@@ -39,6 +34,48 @@ public class WebServerTest {
         int boundPort = server.getPort();
         assertThatExceptionOfType(IOException.class)
                 .isThrownBy(() -> new Socket("localhost", boundPort).close());
+    }
+
+    @Test
+    public void testStopAndFailedConfigureUnregisterMetricsFromRegistry() throws IOException {
+        PrometheusRegistry registry = new PrometheusRegistry();
+
+        Config invalidConfig = new Config();
+        invalidConfig.setFsImagePath("src/test/resources/does-not-exist");
+        WebServer failedServer = new WebServer(registry);
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> failedServer.configure(invalidConfig, "localhost", 0));
+
+        assertThat(registry.scrape())
+                .doesNotContainMetric("fsimage_exporter_build")
+                .doesNotContainMetric("fsimage_scrape_requests");
+
+        Config validConfig = new Config();
+        validConfig.setFsImagePath("src/test/resources");
+
+        WebServer firstServer = new WebServer(registry);
+        try {
+            firstServer.configure(validConfig, "localhost", 0);
+            assertThat(registry.scrape())
+                    .containsMetric("fsimage_exporter_build")
+                    .containsMetric("fsimage_scrape_requests");
+        } finally {
+            firstServer.stop();
+        }
+
+        assertThat(registry.scrape())
+                .doesNotContainMetric("fsimage_exporter_build")
+                .doesNotContainMetric("fsimage_scrape_requests");
+
+        WebServer secondServer = new WebServer(registry);
+        try {
+            secondServer.configure(validConfig, "localhost", 0);
+            assertThat(registry.scrape())
+                    .containsMetric("fsimage_exporter_build")
+                    .containsMetric("fsimage_scrape_requests");
+        } finally {
+            secondServer.stop();
+        }
     }
 
     @Test
@@ -86,7 +123,7 @@ public class WebServerTest {
 
     @Test
     public void testConfigureValidatesArgumentsFailFast() {
-        WebServer server = new WebServer();
+        WebServer server = new WebServer(new PrometheusRegistry());
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> server.configure(null, "localhost", 0))
                 .withMessageContaining("must not be null");

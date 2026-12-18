@@ -72,8 +72,6 @@ jobs:
           push: false
           build-args: |
             VCS_REF=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Load native Docker image for testing
         uses: docker/build-push-action@v7
         with:
@@ -83,7 +81,6 @@ jobs:
           tags: fsimage-exporter:ci
           build-args: |
             VCS_REF=${{ github.sha }}
-          cache-from: type=gha
       - name: Smoke test Docker image
         run: |
           set -euo pipefail
@@ -103,7 +100,7 @@ jobs:
           metrics=$(curl -fsS http://127.0.0.1:9709/metrics)
           grep -q 'fsimage_exporter_build_info{' <<< "$metrics"
           grep -q 'fsimage_dirs 14.0' <<< "$metrics"
-          grep -q 'fsimage_fsize_count 16.0' <<< "$metrics"
+          grep -q '^fsimage_fsize_count 16$' <<< "$metrics"
           grep -q 'fsimage_scrape_errors_total 0.0' <<< "$metrics"
       - name: Scan Docker image with Trivy
         uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # v0.36.0
