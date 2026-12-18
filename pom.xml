@@ -137,7 +137,7 @@
         <dependency>
             <groupId>de.m3y.prometheus.assertj</groupId>
             <artifactId>assertj-prometheus</artifactId>
-            <version>0.7</version>
+            <version>1.0.0</version>
             <scope>test</scope>
         </dependency>
         <dependency>
