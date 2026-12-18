@@ -17,14 +17,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-import io.prometheus.client.Collector;
+import io.prometheus.metrics.model.snapshots.GaugeSnapshot;
+import io.prometheus.metrics.model.snapshots.MetricSnapshot;
+import io.prometheus.metrics.model.snapshots.MetricSnapshots;
+import io.prometheus.metrics.model.snapshots.Unit;
 import org.junit.Test;
 
-import static de.m3y.prometheus.assertj.MetricFamilySamplesAssert.assertThat;
-import static de.m3y.prometheus.assertj.MetricFamilySamplesAssert.labelValues;
-import static de.m3y.prometheus.assertj.MetricFamilySamplesUtils.getMetricFamilySamples;
+import static de.m3y.prometheus.assertj.MetricSnapshotUtils.getMetricSnapshot;
+import static de.m3y.prometheus.assertj.PrometheusAssertions.assertThat;
+import static de.m3y.prometheus.assertj.PrometheusAssertions.labels;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 public class FsImageReportUpdaterTest {
 
@@ -39,33 +41,30 @@ public class FsImageReportUpdaterTest {
 
             // Trigger report generation
             final File fsImageFile = new File("src/test/resources/fsimage_0001");
-            double beforeLoadSeconds = System.currentTimeMillis() / 1000.0;
+            double beforeLoadSeconds = Unit.millisToSeconds(System.currentTimeMillis());
             fsImageReportUpdater.onFsImageChange(fsImageFile);
-            double afterLoadSeconds = System.currentTimeMillis() / 1000.0;
+            double afterLoadSeconds = Unit.millisToSeconds(System.currentTimeMillis());
 
             // Verify result
             final FsImageReporter.Report report = submit.get();
             assertThat(report.error).isFalse();
 
-            List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
-            fsImageReportUpdater.collectFsImageSamples(mfs);
-            assertThat(mfs).hasSize(24);
+            List<MetricSnapshot> snapshots = new ArrayList<>();
+            fsImageReportUpdater.collectFsImageSnapshots(snapshots);
+            MetricSnapshots metricSnapshots = new MetricSnapshots(snapshots);
 
-            assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
-                    .hasTypeOfCounter()
-                    .hasSampleValue(0.0);
-            assertThat(getMetricFamilySamples(mfs, "fsimage_last_load_timestamp_seconds"))
-                    .hasTypeOfGauge()
-                    .hasSampleValue(da -> da.isBetween(beforeLoadSeconds, afterLoadSeconds));
-            assertThat(getMetricFamilySamples(mfs, "fsimage_load_file_mtime_seconds"))
-                    .hasTypeOfGauge()
-                    .hasSampleValue(fsImageFile.lastModified() / 1000.0);
-            assertThat(getMetricFamilySamples(mfs, "fsimage_load_txid"))
-                    .hasTypeOfGauge()
-                    .hasSampleValue(1.0);
-            assertThat(getMetricFamilySamples(mfs, "fsimage_load_file_size_bytes"))
-                    .hasTypeOfGauge()
-                    .hasSampleValue(2420.0);
+            assertThat(metricSnapshots)
+                    .hasSize(24)
+                    .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                            .hasValue(0.0))
+                    .metric("fsimage_last_load_timestamp_seconds", m -> m.hasTypeOfGauge()
+                            .hasValue(da -> da.isBetween(beforeLoadSeconds, afterLoadSeconds)))
+                    .metric("fsimage_load_file_mtime_seconds", m -> m.hasTypeOfGauge()
+                            .hasValue(Unit.millisToSeconds(fsImageFile.lastModified())))
+                    .metric("fsimage_load_txid", m -> m.hasTypeOfGauge()
+                            .hasValue(1.0))
+                    .metric("fsimage_load_file_size_bytes", m -> m.hasTypeOfGauge()
+                            .hasValue(2420.0));
         }
     }
 
@@ -77,10 +76,10 @@ public class FsImageReportUpdaterTest {
         final File validFsImage = new File("src/test/resources/fsimage_0001");
         assertThat(fsImageReportUpdater.onFsImageChange(validFsImage)).isTrue();
 
-        List<Collector.MetricFamilySamples> initialMfs = new ArrayList<>();
-        fsImageReportUpdater.collectFsImageSamples(initialMfs);
-        double initialLastLoadTimestamp = getMetricFamilySamples(initialMfs, "fsimage_last_load_timestamp_seconds")
-                .samples.getFirst().value;
+        List<MetricSnapshot> initialSnapshots = new ArrayList<>();
+        fsImageReportUpdater.collectFsImageSnapshots(initialSnapshots);
+        double initialLastLoadTimestamp = ((GaugeSnapshot) getMetricSnapshot(initialSnapshots, "fsimage_last_load_timestamp_seconds"))
+                .getDataPoints().getFirst().getValue();
 
         // Trigger a failing load with an invalid FSImage file
         File tempDir = Files.createTempDirectory("fsimage_corrupt").toFile();
@@ -91,25 +90,21 @@ public class FsImageReportUpdaterTest {
 
         assertThat(fsImageReportUpdater.onFsImageChange(corruptFsImage)).isFalse();
 
-        List<Collector.MetricFamilySamples> afterFailureMfs = new ArrayList<>();
-        boolean hasReportError = fsImageReportUpdater.collectFsImageSamples(afterFailureMfs);
+        List<MetricSnapshot> afterFailureSnapshots = new ArrayList<>();
+        boolean hasReportError = fsImageReportUpdater.collectFsImageSnapshots(afterFailureSnapshots);
         assertThat(hasReportError).isFalse();
 
-        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_errors"))
-                .hasTypeOfCounter()
-                .hasSampleValue(1.0);
-        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_last_load_timestamp_seconds"))
-                .hasTypeOfGauge()
-                .hasSampleValue(initialLastLoadTimestamp);
-        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_file_mtime_seconds"))
-                .hasTypeOfGauge()
-                .hasSampleValue(validFsImage.lastModified() / 1000.0);
-        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_txid"))
-                .hasTypeOfGauge()
-                .hasSampleValue(1.0);
-        assertThat(getMetricFamilySamples(afterFailureMfs, "fsimage_load_file_size_bytes"))
-                .hasTypeOfGauge()
-                .hasSampleValue(2420.0);
+        assertThat(new MetricSnapshots(afterFailureSnapshots))
+                .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(1.0))
+                .metric("fsimage_last_load_timestamp_seconds", m -> m.hasTypeOfGauge()
+                        .hasValue(initialLastLoadTimestamp))
+                .metric("fsimage_load_file_mtime_seconds", m -> m.hasTypeOfGauge()
+                        .hasValue(Unit.millisToSeconds(validFsImage.lastModified())))
+                .metric("fsimage_load_txid", m -> m.hasTypeOfGauge()
+                        .hasValue(1.0))
+                .metric("fsimage_load_file_size_bytes", m -> m.hasTypeOfGauge()
+                        .hasValue(2420.0));
     }
 
     @Test(timeout = 2000L)
@@ -134,22 +129,22 @@ public class FsImageReportUpdaterTest {
         }
 
         // Subsequent scrape returns immediately with error=true and still exposes operational metrics
-        List<Collector.MetricFamilySamples> failedMfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(failedMfs)).isTrue();
-        assertThat(getMetricFamilySamples(failedMfs, "fsimage_load_errors"))
-                .hasTypeOfCounter()
-                .hasSampleValue(1.0);
+        List<MetricSnapshot> failedSnapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(failedSnapshots)).isTrue();
+        assertThat(new MetricSnapshots(failedSnapshots))
+                .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(1.0));
 
         // Recovery on subsequent valid load
         File validFsImage = new File("src/test/resources/fsimage_0001");
         assertThat(handler.onFsImageChange(validFsImage)).isTrue();
 
-        List<Collector.MetricFamilySamples> recoveredMfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(recoveredMfs)).isFalse();
-        assertThat(recoveredMfs).hasSize(24);
-        assertThat(getMetricFamilySamples(recoveredMfs, "fsimage_load_errors"))
-                .hasTypeOfCounter()
-                .hasSampleValue(1.0);
+        List<MetricSnapshot> recoveredSnapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(recoveredSnapshots)).isFalse();
+        assertThat(new MetricSnapshots(recoveredSnapshots))
+                .hasSize(24)
+                .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(1.0));
     }
 
     @Test(timeout = 2000L)
@@ -159,11 +154,11 @@ public class FsImageReportUpdaterTest {
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
 
         assertThat(handler.getFsImageReport()).isNull();
-        List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(mfs)).isTrue();
-        assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
-                .hasTypeOfCounter()
-                .hasSampleValue(0.0);
+        List<MetricSnapshot> snapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(snapshots)).isTrue();
+        assertThat(new MetricSnapshots(snapshots))
+                .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(0.0));
     }
 
     @Test(timeout = 2000L)
@@ -171,11 +166,11 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 50, TimeUnit.MILLISECONDS);
 
-        List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(mfs)).isTrue();
-        assertThat(getMetricFamilySamples(mfs, "fsimage_load_errors"))
-                .hasTypeOfCounter()
-                .hasSampleValue(0.0);
+        List<MetricSnapshot> snapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(snapshots)).isTrue();
+        assertThat(new MetricSnapshots(snapshots))
+                .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(0.0));
     }
 
     @Test(timeout = 2000L)
@@ -229,20 +224,20 @@ public class FsImageReportUpdaterTest {
 
         // Initial load has both paths and both path sets
         assertThat(handler.onFsImageChange(fsImage)).isTrue();
-        List<Collector.MetricFamilySamples> initialMfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(initialMfs)).isFalse();
+        List<MetricSnapshot> initialSnapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(initialSnapshots)).isFalse();
 
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_dirs"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_dirs"))
                 .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_blocks"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_blocks"))
                 .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_links"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_links"))
                 .containsExactlyInAnyOrder("/datalake/asset1", "/datalake/asset2");
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_dirs"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_set_dirs"))
                 .containsExactlyInAnyOrder("setA", "setB");
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_blocks"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_set_blocks"))
                 .containsExactlyInAnyOrder("setA", "setB");
-        assertThat(sampleLabelValues(initialMfs, "fsimage_path_set_links"))
+        assertThat(sampleLabelValues(initialSnapshots, "fsimage_path_set_links"))
                 .containsExactlyInAnyOrder("setA", "setB");
 
         // Reload where /datalake/asset2 and setB are no longer present
@@ -250,23 +245,23 @@ public class FsImageReportUpdaterTest {
         config.setPathSets(Map.of("setA", List.of("/datalake/asset1")));
         assertThat(handler.onFsImageChange(fsImage)).isTrue();
 
-        List<Collector.MetricFamilySamples> reloadedMfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(reloadedMfs)).isFalse();
+        List<MetricSnapshot> reloadedSnapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(reloadedSnapshots)).isFalse();
 
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_dirs"))
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_dirs"))
                 .containsExactly("/datalake/asset1");
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_blocks"))
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_blocks"))
                 .containsExactly("/datalake/asset1");
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_links"))
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_links"))
                 .containsExactly("/datalake/asset1");
-        assertThat(getMetricFamilySamples(reloadedMfs, "fsimage_path_dirs"))
-                .hasTypeOfGauge()
-                .hasSampleValue(labelValues("/datalake/asset1"), 0.0);
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_dirs"))
+        assertThat(new MetricSnapshots(reloadedSnapshots))
+                .metric("fsimage_path_dirs", m -> m.hasTypeOfGauge()
+                        .hasValue(labels("path", "/datalake/asset1"), 0.0));
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_set_dirs"))
                 .containsExactly("setA");
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_blocks"))
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_set_blocks"))
                 .containsExactly("setA");
-        assertThat(sampleLabelValues(reloadedMfs, "fsimage_path_set_links"))
+        assertThat(sampleLabelValues(reloadedSnapshots, "fsimage_path_set_links"))
                 .containsExactly("setA");
 
         // Reload where no configured paths or path sets match
@@ -274,12 +269,11 @@ public class FsImageReportUpdaterTest {
         config.setPathSets(Map.of());
         assertThat(handler.onFsImageChange(fsImage)).isTrue();
 
-        List<Collector.MetricFamilySamples> emptyPathMfs = new ArrayList<>();
-        assertThat(handler.collectFsImageSamples(emptyPathMfs)).isFalse();
-        assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> getMetricFamilySamples(emptyPathMfs, "fsimage_path_dirs"));
-        assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> getMetricFamilySamples(emptyPathMfs, "fsimage_path_set_dirs"));
+        List<MetricSnapshot> emptyPathSnapshots = new ArrayList<>();
+        assertThat(handler.collectFsImageSnapshots(emptyPathSnapshots)).isFalse();
+        assertThat(new MetricSnapshots(emptyPathSnapshots))
+                .doesNotContainMetric("fsimage_path_dirs")
+                .doesNotContainMetric("fsimage_path_set_dirs");
     }
 
     @Test(timeout = 10000L)
@@ -300,12 +294,12 @@ public class FsImageReportUpdaterTest {
                 futures.add(pool.submit(() -> {
                     while (running.get() && failure.get() == null) {
                         try {
-                            List<Collector.MetricFamilySamples> mfs = new ArrayList<>();
-                            handler.collectFsImageSamples(mfs);
-                            Set<String> dirPaths = sampleLabelValues(mfs, "fsimage_path_dirs");
-                            Set<String> blockPaths = sampleLabelValues(mfs, "fsimage_path_blocks");
-                            Set<String> linkPaths = sampleLabelValues(mfs, "fsimage_path_links");
-                            Set<String> fsizePaths = sampleLabelValues(mfs, "fsimage_path_fsize");
+                            List<MetricSnapshot> snapshots = new ArrayList<>();
+                            handler.collectFsImageSnapshots(snapshots);
+                            Set<String> dirPaths = sampleLabelValues(snapshots, "fsimage_path_dirs");
+                            Set<String> blockPaths = sampleLabelValues(snapshots, "fsimage_path_blocks");
+                            Set<String> linkPaths = sampleLabelValues(snapshots, "fsimage_path_links");
+                            Set<String> fsizePaths = sampleLabelValues(snapshots, "fsimage_path_fsize");
                             assertThat(dirPaths).isEqualTo(fsizePaths);
                             assertThat(blockPaths).isEqualTo(fsizePaths);
                             assertThat(linkPaths).isEqualTo(fsizePaths);
@@ -332,9 +326,9 @@ public class FsImageReportUpdaterTest {
         assertThat(failure.get()).isNull();
     }
 
-    private static Set<String> sampleLabelValues(List<Collector.MetricFamilySamples> mfs, String metricName) {
-        return getMetricFamilySamples(mfs, metricName).samples.stream()
-                .map(s -> s.labelValues.getFirst())
+    private static Set<String> sampleLabelValues(List<MetricSnapshot> snapshots, String metricName) {
+        return getMetricSnapshot(snapshots, metricName).getDataPoints().stream()
+                .map(dp -> dp.getLabels().getValue(0))
                 .collect(Collectors.toSet());
     }
 

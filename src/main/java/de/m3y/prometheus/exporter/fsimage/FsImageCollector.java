@@ -1,8 +1,12 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import io.prometheus.client.Collector;
-import io.prometheus.client.Counter;
-import io.prometheus.client.Gauge;
+import io.prometheus.metrics.core.datapoints.Timer;
+import io.prometheus.metrics.core.metrics.Counter;
+import io.prometheus.metrics.core.metrics.Gauge;
+import io.prometheus.metrics.model.registry.MultiCollector;
+import io.prometheus.metrics.model.snapshots.MetricSnapshot;
+import io.prometheus.metrics.model.snapshots.MetricSnapshots;
+import io.prometheus.metrics.model.snapshots.Unit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,20 +29,26 @@ import java.util.concurrent.TimeUnit;
  * </li>
  * </ul>
  */
-public class FsImageCollector extends Collector implements AutoCloseable {
+public class FsImageCollector implements MultiCollector, AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageCollector.class);
 
     static final String METRIC_PREFIX = "fsimage_";
 
-    private final Counter scrapeRequests = Counter.build()
+    private final Counter scrapeRequests = Counter.builder()
             .name(METRIC_PREFIX + "scrape_requests_total")
-            .help("Exporter requests made").create();
-    private final Counter scrapeErrors = Counter.build()
+            .withoutExemplars()
+            .help("Exporter requests made")
+            .build();
+    private final Counter scrapeErrors = Counter.builder()
             .name(METRIC_PREFIX + "scrape_errors_total")
-            .help("Counts failed scrapes.").create();
-    private final Gauge scrapeDuration = Gauge.build()
+            .withoutExemplars()
+            .help("Counts failed scrapes.")
+            .build();
+    private final Gauge scrapeDuration = Gauge.builder()
             .name(METRIC_PREFIX + "scrape_duration_seconds")
-            .help("Scrape duration").create();
+            .unit(Unit.SECONDS)
+            .help("Scrape duration")
+            .build();
 
     private final FsImageUpdateHandler fsImageReportUpdater;
 
@@ -67,25 +77,28 @@ public class FsImageCollector extends Collector implements AutoCloseable {
     }
 
     @Override
-    public List<MetricFamilySamples> collect() {
-        List<MetricFamilySamples> mfs = new ArrayList<>();
+    public MetricSnapshots collect() {
+        List<MetricSnapshot> snapshots = new ArrayList<>();
 
-        try (Gauge.Timer timer = scrapeDuration.startTimer()) {
+        Timer timer = scrapeDuration.startTimer();
+        try {
             scrapeRequests.inc();
 
-            if (fsImageReportUpdater.collectFsImageSamples(mfs)) {
+            if (fsImageReportUpdater.collectFsImageSnapshots(snapshots)) {
                 scrapeErrors.inc();
             }
         } catch (Exception e) {
             scrapeErrors.inc();
             LOGGER.error("FSImage scrape failed", e);
+        } finally {
+            timer.observeDuration();
         }
 
-        mfs.addAll(scrapeDuration.collect());
-        mfs.addAll(scrapeRequests.collect());
-        mfs.addAll(scrapeErrors.collect());
+        snapshots.add(scrapeDuration.collect());
+        snapshots.add(scrapeRequests.collect());
+        snapshots.add(scrapeErrors.collect());
 
-        return mfs;
+        return new MetricSnapshots(snapshots);
     }
 
     /**

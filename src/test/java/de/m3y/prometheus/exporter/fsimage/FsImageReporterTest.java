@@ -3,9 +3,8 @@ package de.m3y.prometheus.exporter.fsimage;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageLoader;
 import de.m3y.hadoop.hdfs.hfsa.util.FsUtil;
-import io.prometheus.client.Collector;
-import io.prometheus.client.Histogram;
-import io.prometheus.client.Summary;
+import io.prometheus.metrics.model.snapshots.MetricSnapshot;
+import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 import org.apache.hadoop.hdfs.protocol.SystemErasureCodingPolicies;
 import org.apache.hadoop.hdfs.protocol.proto.HdfsProtos;
 import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
@@ -18,8 +17,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import static de.m3y.prometheus.assertj.PrometheusAssertions.assertThat;
+import static de.m3y.prometheus.assertj.PrometheusAssertions.labels;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
@@ -89,38 +91,43 @@ public class FsImageReporterTest {
     }
 
     @Test
-    public void testHistogramMetricAdapterCount() {
-        Histogram histogram = Histogram.build()
-                .name("test_histogram_count")
-                .help("Test histogram")
-                .buckets(10, 100, 1000)
-                .create();
-        FsImageReporter.MetricAdapter adapter = new FsImageReporter.HistogramMetricAdapter(histogram.labels());
+    public void testSkipFileDistributionSwitchesBetweenHistogramAndSummary() throws IOException {
+        final FsImageData fsImageData;
+        try (RandomAccessFile file = new RandomAccessFile("src/test/resources/fsimage_0001", "r")) {
+            fsImageData = new FsImageLoader.Builder()
+                    .build()
+                    .load(file);
+        }
 
-        assertThat(adapter.count()).isZero();
+        Config config = new Config();
+        config.setPaths(Set.of("/datalake/asset2"));
+        config.setPathSets(Map.of("asset2", List.of("/datalake/asset2")));
+        config.setSkipFileDistributionForGroupStats(true);
+        config.setSkipFileDistributionForUserStats(false);
+        config.setSkipFileDistributionForPathStats(true);
+        config.setSkipFileDistributionForPathSetStats(false);
 
-        adapter.observe(5);
-        adapter.observe(50);
-        adapter.observe(500);
-        adapter.observe(5000);
+        FsImageReporter.Report report = FsImageReporter.computeStatsReport(fsImageData, config);
+        List<MetricSnapshot> snapshots = new ArrayList<>();
+        report.collect(snapshots);
 
-        assertThat(adapter.count()).isEqualTo(4L);
-    }
-
-    @Test
-    public void testSummaryMetricAdapterCount() {
-        Summary summary = Summary.build()
-                .name("test_summary_count")
-                .help("Test summary")
-                .create();
-        FsImageReporter.MetricAdapter adapter = new FsImageReporter.SummaryMetricAdapter(summary.labels());
-
-        assertThat(adapter.count()).isZero();
-
-        adapter.observe(5);
-        adapter.observe(50);
-
-        assertThat(adapter.count()).isEqualTo(2L);
+        assertThat(new MetricSnapshots(snapshots))
+                .metric("fsimage_fsize", m -> m.hasTypeOfHistogram()
+                        .hasCount(16))
+                .metric("fsimage_csize", m -> m.hasTypeOfHistogram()
+                        .hasCount(16))
+                .metric("fsimage_group_fsize", m -> m.hasTypeOfSummary()
+                        .hasCount(labels("group_name", "supergroup"), 13))
+                .metric("fsimage_user_fsize", m -> m.hasTypeOfHistogram()
+                        .forLabels(labels("user_name", "mm"), dp -> dp
+                                .hasClassicHistogramData()
+                                .hasCount(14)))
+                .metric("fsimage_path_fsize", m -> m.hasTypeOfSummary()
+                        .hasCount(labels("path", "/datalake/asset2"), 2))
+                .metric("fsimage_path_set_fsize", m -> m.hasTypeOfHistogram()
+                        .forLabels(labels("path_set", "asset2"), dp -> dp
+                                .hasClassicHistogramData()
+                                .hasCount(2)));
     }
 
     @Test
@@ -134,8 +141,8 @@ public class FsImageReporterTest {
 
         FsImageReporter.Report report = FsImageReporter.computeStatsReport(fsImageData, new Config());
 
-        List<Collector.MetricFamilySamples> first = new ArrayList<>();
-        List<Collector.MetricFamilySamples> second = new ArrayList<>();
+        List<MetricSnapshot> first = new ArrayList<>();
+        List<MetricSnapshot> second = new ArrayList<>();
         report.collect(first);
         report.collect(second);
 

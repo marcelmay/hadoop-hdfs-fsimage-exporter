@@ -3,10 +3,12 @@ package de.m3y.prometheus.exporter.fsimage;
 import de.m3y.hadoop.hdfs.hfsa.core.FsImageData;
 import de.m3y.hadoop.hdfs.hfsa.core.FsVisitor;
 import de.m3y.hadoop.hdfs.hfsa.util.FsUtil;
-import io.prometheus.client.Gauge;
-import io.prometheus.client.Histogram;
-import io.prometheus.client.SimpleCollector;
-import io.prometheus.client.Summary;
+import io.prometheus.metrics.core.datapoints.DistributionDataPoint;
+import io.prometheus.metrics.core.metrics.Gauge;
+import io.prometheus.metrics.core.metrics.Histogram;
+import io.prometheus.metrics.core.metrics.StatefulMetric;
+import io.prometheus.metrics.core.metrics.Summary;
+import io.prometheus.metrics.model.snapshots.MetricSnapshot;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.apache.hadoop.fs.permission.PermissionStatus;
 import org.apache.hadoop.hdfs.server.namenode.FsImageProto;
@@ -24,7 +26,6 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import static de.m3y.prometheus.exporter.fsimage.FsImageCollector.METRIC_PREFIX;
-import static de.m3y.prometheus.exporter.fsimage.FsImageCollector.MetricFamilySamples;
 
 /**
  * Generates a report for a loaded FSImage.
@@ -58,18 +59,21 @@ public class FsImageReporter {
         private final Gauge sumBlocks;
 
         FsMetrics(String prefix, String[] labelNames) {
-            sumDirs = Gauge.build()
+            sumDirs = Gauge.builder()
                     .name(prefix + METRIC_POSTFIX_DIRS)
                     .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_DIRECTORIES).create();
-            sumLinks = Gauge.build()
+                    .help(HELP_NUMBER_OF_DIRECTORIES)
+                    .build();
+            sumLinks = Gauge.builder()
                     .name(prefix + METRIC_POSTFIX_LINKS)
                     .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_SYM_LINKS).create();
-            sumBlocks = Gauge.build()
+                    .help(HELP_NUMBER_OF_SYM_LINKS)
+                    .build();
+            sumBlocks = Gauge.builder()
                     .name(prefix + METRIC_POSTFIX_BLOCKS)
                     .labelNames(labelNames)
-                    .help(HELP_NUMBER_OF_BLOCKS).create();
+                    .help(HELP_NUMBER_OF_BLOCKS)
+                    .build();
         }
 
         FsMetrics(String prefix) {
@@ -82,47 +86,16 @@ public class FsImageReporter {
                 sumLinks.set(fsStats.sumSymLinks.doubleValue());
                 sumBlocks.set(fsStats.sumBlocks.doubleValue());
             } else {
-                sumDirs.labels(labelValues).set(fsStats.sumDirectories.doubleValue());
-                sumLinks.labels(labelValues).set(fsStats.sumSymLinks.doubleValue());
-                sumBlocks.labels(labelValues).set(fsStats.sumBlocks.doubleValue());
+                sumDirs.labelValues(labelValues).set(fsStats.sumDirectories.doubleValue());
+                sumLinks.labelValues(labelValues).set(fsStats.sumSymLinks.doubleValue());
+                sumBlocks.labelValues(labelValues).set(fsStats.sumBlocks.doubleValue());
             }
         }
 
-        void collect(List<MetricFamilySamples> mfs) {
-            mfs.addAll(sumDirs.collect());
-            mfs.addAll(sumBlocks.collect());
-            mfs.addAll(sumLinks.collect());
-        }
-    }
-
-    sealed interface MetricAdapter permits HistogramMetricAdapter, SummaryMetricAdapter {
-        void observe(long metricValue);
-
-        long count();
-    }
-
-    record HistogramMetricAdapter(Histogram.Child child) implements MetricAdapter {
-        @Override
-        public void observe(long metricValue) {
-            child.observe(metricValue);
-        }
-
-        @Override
-        public long count() {
-            double[] buckets = child.get().buckets;
-            return buckets.length == 0 ? 0L : (long) buckets[buckets.length - 1];
-        }
-    }
-
-    record SummaryMetricAdapter(Summary.Child child) implements MetricAdapter {
-        @Override
-        public void observe(long metricValue) {
-            child.observe(metricValue);
-        }
-
-        @Override
-        public long count() {
-            return (long) child.get().count;
+        void collect(List<MetricSnapshot> snapshots) {
+            snapshots.add(sumDirs.collect());
+            snapshots.add(sumBlocks.collect());
+            snapshots.add(sumLinks.collect());
         }
     }
 
@@ -130,20 +103,20 @@ public class FsImageReporter {
         final LongAdder sumDirectories = new LongAdder();
         final LongAdder sumBlocks = new LongAdder();
         final LongAdder sumSymLinks = new LongAdder();
-        final MetricAdapter fileSize;
-        final MetricAdapter fileConsumedSize;
+        final DistributionDataPoint fileSize;
+        final DistributionDataPoint fileConsumedSize;
 
-        protected AbstractFileSystemStats(MetricAdapter fileSize, MetricAdapter fileConsumedSize) {
+        protected AbstractFileSystemStats(DistributionDataPoint fileSize, DistributionDataPoint fileConsumedSize) {
             this.fileSize = fileSize;
             this.fileConsumedSize = fileConsumedSize;
         }
     }
 
     static class OverallStats extends AbstractFileSystemStats {
-        final Summary replication;
+        final DistributionDataPoint replication;
 
-        OverallStats(MetricAdapter fileSize, MetricAdapter fileConsumedSize,
-                     Summary replication) {
+        OverallStats(DistributionDataPoint fileSize, DistributionDataPoint fileConsumedSize,
+                     DistributionDataPoint replication) {
             super(fileSize, fileConsumedSize);
             this.replication = replication;
         }
@@ -152,10 +125,10 @@ public class FsImageReporter {
 
     static class UserStats extends AbstractFileSystemStats {
         final String userName;
-        final MetricAdapter replication;
+        final DistributionDataPoint replication;
 
-        UserStats(String userName, MetricAdapter fileSize, MetricAdapter fileConsumedSize,
-                  MetricAdapter replication) {
+        UserStats(String userName, DistributionDataPoint fileSize, DistributionDataPoint fileConsumedSize,
+                  DistributionDataPoint replication) {
             super(fileSize, fileConsumedSize);
             this.userName = userName;
             this.replication = replication;
@@ -165,7 +138,7 @@ public class FsImageReporter {
     static class GroupStats extends AbstractFileSystemStats {
         final String groupName;
 
-        GroupStats(String groupName, MetricAdapter fileSize, MetricAdapter fileConsumedSize) {
+        GroupStats(String groupName, DistributionDataPoint fileSize, DistributionDataPoint fileConsumedSize) {
             super(fileSize, fileConsumedSize);
             this.groupName = groupName;
         }
@@ -174,7 +147,7 @@ public class FsImageReporter {
     static class PathStats extends AbstractFileSystemStats {
         final String path;
 
-        PathStats(String path, MetricAdapter fileSize, MetricAdapter fileConsumedSize) {
+        PathStats(String path, DistributionDataPoint fileSize, DistributionDataPoint fileConsumedSize) {
             super(fileSize, fileConsumedSize);
             this.path = path;
         }
@@ -241,36 +214,36 @@ public class FsImageReporter {
         // Overall stats
         final OverallStats overallStats;
         final FsMetrics overallFsMetrics;
-        final SimpleCollector<?> overallFileSizeDistribution;
-        final SimpleCollector<?> overallConsumedFileSizeDistribution;
+        final Histogram overallFileSizeDistribution;
+        final Histogram overallConsumedFileSizeDistribution;
         final Summary overallReplication;
         // Group stats
         final Map<String, GroupStats> groupStats;
         final FsMetrics groupFsMetrics;
-        final SimpleCollector<?> groupFileSizeDistribution;
+        final StatefulMetric<DistributionDataPoint, ?> groupFileSizeDistribution;
         final Summary groupConsumedFileSize;
         final Function<String, GroupStats> createGroupStats;
         // User stats
         final Map<String, UserStats> userStats;
         final FsMetrics userFsMetrics;
-        final SimpleCollector<?> userFileSizeDistribution;
+        final StatefulMetric<DistributionDataPoint, ?> userFileSizeDistribution;
         final Summary userConsumedFileSize;
         final Function<String, UserStats> createUserStat;
         final Summary userReplication;
         // Path stats
         final Map<String, PathStats> pathStats;
         final FsMetrics pathFsMetrics;
-        final SimpleCollector<?> pathFileSizeDistribution;
+        final StatefulMetric<DistributionDataPoint, ?> pathFileSizeDistribution;
         final Summary pathConsumedFileSize;
         final Function<String, PathStats> createPathStat;
         // Path sets
         final Map<String, PathStats> pathSetStats;
         final FsMetrics pathSetFsMetrics;
-        final SimpleCollector<?> pathSetFileSizeDistribution;
+        final StatefulMetric<DistributionDataPoint, ?> pathSetFileSizeDistribution;
         final Summary pathSetConsumedFileSize;
         final Function<String, PathStats> createPathSetStat;
         // Pre-collected immutable snapshot of all report metrics
-        private List<MetricFamilySamples> cachedMetricFamilySamples;
+        private List<MetricSnapshot> cachedMetricSnapshots;
 
         Report(Config config) {
             groupStats = new ConcurrentHashMap<>();
@@ -282,137 +255,128 @@ public class FsImageReporter {
 
             // Overall
             overallFsMetrics = new FsMetrics(METRIC_PREFIX);
-            Histogram overallHistogram = Histogram.build()
+            overallFileSizeDistribution = Histogram.builder()
                     .name(METRIC_PREFIX + FSIZE)
-                    .buckets(configuredBuckets)
+                    .classicOnly()
+                    .classicUpperBounds(configuredBuckets)
+                    .withoutExemplars()
                     .help("Overall file size distribution")
-                    .create();
-            Histogram overallCHistogram = Histogram.build()
+                    .build();
+            overallConsumedFileSizeDistribution = Histogram.builder()
                     .name(METRIC_PREFIX + CSIZE)
-                    .buckets(configuredBuckets)
+                    .classicOnly()
+                    .classicUpperBounds(configuredBuckets)
+                    .withoutExemplars()
                     .help("Overall consumed file size distribution")
-                    .create();
-            overallFileSizeDistribution = overallHistogram;
-            overallConsumedFileSizeDistribution = overallCHistogram;
-            overallReplication = Summary.build()
+                    .build();
+            overallReplication = Summary.builder()
                     .name(METRIC_PREFIX + REPLICATION)
-                    .help("Overall file replication").create();
-            overallStats = new OverallStats(new HistogramMetricAdapter(overallHistogram.labels()),
-                    new HistogramMetricAdapter(overallCHistogram.labels()), overallReplication);
+                    .withoutExemplars()
+                    .help("Overall file replication")
+                    .build();
+            overallStats = new OverallStats(
+                    overallFileSizeDistribution.labelValues(),
+                    overallConsumedFileSizeDistribution.labelValues(),
+                    overallReplication.labelValues());
 
             // Group
             groupFsMetrics = new FsMetrics(METRIC_PREFIX_GROUP, new String[]{LABEL_GROUP_NAME});
-            groupConsumedFileSize = Summary.build()
+            groupConsumedFileSize = Summary.builder()
                     .name(METRIC_PREFIX_GROUP + CSIZE)
                     .labelNames(LABEL_GROUP_NAME)
-                    .help("Per group consumed file size and file count").create();
-            if (config.isSkipFileDistributionForGroupStats()) {
-                Summary summary = Summary.build()
-                        .name(METRIC_PREFIX_GROUP + FSIZE)
-                        .labelNames(LABEL_GROUP_NAME)
-                        .help("Per group file size and file count").create();
-                createGroupStats = groupName -> new GroupStats(groupName,
-                        new SummaryMetricAdapter(summary.labels(groupName)),
-                        new SummaryMetricAdapter(groupConsumedFileSize.labels(groupName)));
-                groupFileSizeDistribution = summary;
-            } else {
-                Histogram histogram = Histogram.build()
-                        .name(METRIC_PREFIX_GROUP + FSIZE)
-                        .labelNames(LABEL_GROUP_NAME)
-                        .buckets(configuredBuckets)
-                        .help("Per group file size distribution").create();
-                createGroupStats = groupName -> new GroupStats(groupName,
-                        new HistogramMetricAdapter(histogram.labels(groupName)),
-                        new SummaryMetricAdapter(groupConsumedFileSize.labels(groupName)));
-                groupFileSizeDistribution = histogram;
-            }
+                    .withoutExemplars()
+                    .help("Per group consumed file size and file count")
+                    .build();
+            groupFileSizeDistribution = createFileSizeMetric(
+                    config.isSkipFileDistributionForGroupStats(),
+                    METRIC_PREFIX_GROUP + FSIZE,
+                    LABEL_GROUP_NAME,
+                    "Per group",
+                    configuredBuckets);
+            createGroupStats = groupName -> new GroupStats(groupName,
+                    groupFileSizeDistribution.labelValues(groupName),
+                    groupConsumedFileSize.labelValues(groupName));
 
             // User
             userFsMetrics = new FsMetrics(METRIC_PREFIX_USER, new String[]{LABEL_USER_NAME});
-            userReplication = Summary.build()
+            userReplication = Summary.builder()
                     .name(METRIC_PREFIX_USER + REPLICATION)
                     .labelNames(LABEL_USER_NAME)
-                    .help("Per user file replication").create();
-            userConsumedFileSize = Summary.build()
+                    .withoutExemplars()
+                    .help("Per user file replication")
+                    .build();
+            userConsumedFileSize = Summary.builder()
                     .name(METRIC_PREFIX_USER + CSIZE)
                     .labelNames(LABEL_USER_NAME)
-                    .help("Per user consumed file size and file count").create();
-            if (config.isSkipFileDistributionForUserStats()) {
-                Summary summary = Summary.build()
-                        .name(METRIC_PREFIX_USER + FSIZE)
-                        .labelNames(LABEL_USER_NAME)
-                        .help("Per user file size and file count").create();
-                createUserStat = userName -> new UserStats(userName,
-                        new SummaryMetricAdapter(summary.labels(userName)),
-                        new SummaryMetricAdapter(userConsumedFileSize.labels(userName)),
-                        new SummaryMetricAdapter(userReplication.labels(userName)));
-                userFileSizeDistribution = summary;
-            } else {
-                Histogram histogram = Histogram.build()
-                        .name(METRIC_PREFIX_USER + FSIZE)
-                        .labelNames(LABEL_USER_NAME)
-                        .buckets(configuredBuckets)
-                        .help("Per user file size distribution").create();
-                createUserStat = userName -> new UserStats(userName,
-                        new HistogramMetricAdapter(histogram.labels(userName)),
-                        new SummaryMetricAdapter(userConsumedFileSize.labels(userName)),
-                        new SummaryMetricAdapter(userReplication.labels(userName)));
-                userFileSizeDistribution = histogram;
-            }
+                    .withoutExemplars()
+                    .help("Per user consumed file size and file count")
+                    .build();
+            userFileSizeDistribution = createFileSizeMetric(
+                    config.isSkipFileDistributionForUserStats(),
+                    METRIC_PREFIX_USER + FSIZE,
+                    LABEL_USER_NAME,
+                    "Per user",
+                    configuredBuckets);
+            createUserStat = userName -> new UserStats(userName,
+                    userFileSizeDistribution.labelValues(userName),
+                    userConsumedFileSize.labelValues(userName),
+                    userReplication.labelValues(userName));
 
             // Paths
             pathFsMetrics = new FsMetrics(METRIC_PREFIX_PATH, new String[]{LABEL_PATH});
-            pathConsumedFileSize = Summary.build()
+            pathConsumedFileSize = Summary.builder()
                     .name(METRIC_PREFIX_PATH + CSIZE)
                     .labelNames(LABEL_PATH)
-                    .help("Path specific consumed file size and file count").create();
-            if (config.isSkipFileDistributionForPathStats()) {
-                Summary summary = Summary.build()
-                        .name(METRIC_PREFIX_PATH + FSIZE)
-                        .labelNames(LABEL_PATH)
-                        .help("Path specific file size and file count").create();
-                createPathStat = path -> new PathStats(path,
-                        new SummaryMetricAdapter(summary.labels(path)),
-                        new SummaryMetricAdapter(pathConsumedFileSize.labels(path)));
-                pathFileSizeDistribution = summary;
-            } else {
-                Histogram histogram = Histogram.build()
-                        .name(METRIC_PREFIX_PATH + FSIZE)
-                        .buckets(configuredBuckets)
-                        .labelNames(LABEL_PATH)
-                        .help("Path specific file size distribution").create();
-                createPathStat = path -> new PathStats(path,
-                        new HistogramMetricAdapter(histogram.labels(path)),
-                        new SummaryMetricAdapter(pathConsumedFileSize.labels(path)));
-                pathFileSizeDistribution = histogram;
-            }
+                    .withoutExemplars()
+                    .help("Path specific consumed file size and file count")
+                    .build();
+            pathFileSizeDistribution = createFileSizeMetric(
+                    config.isSkipFileDistributionForPathStats(),
+                    METRIC_PREFIX_PATH + FSIZE,
+                    LABEL_PATH,
+                    "Path specific",
+                    configuredBuckets);
+            createPathStat = path -> new PathStats(path,
+                    pathFileSizeDistribution.labelValues(path),
+                    pathConsumedFileSize.labelValues(path));
 
             // Path sets
             pathSetFsMetrics = new FsMetrics(METRIC_PREFIX_PATH_SET, new String[]{LABEL_PATH_SET});
-            pathSetConsumedFileSize = Summary.build()
+            pathSetConsumedFileSize = Summary.builder()
                     .name(METRIC_PREFIX_PATH_SET + CSIZE)
                     .labelNames(LABEL_PATH_SET)
-                    .help("Path set specific consumed file size and file count").create();
-            if (config.isSkipFileDistributionForPathSetStats()) {
-                Summary summary = Summary.build()
-                        .name(METRIC_PREFIX_PATH_SET + FSIZE)
-                        .labelNames(LABEL_PATH_SET)
-                        .help("Path set specific file size and file count").create();
-                createPathSetStat = path -> new PathStats(path,
-                        new SummaryMetricAdapter(summary.labels(path)),
-                        new SummaryMetricAdapter(pathSetConsumedFileSize.labels(path)));
-                pathSetFileSizeDistribution = summary;
-            } else {
-                Histogram histogram = Histogram.build()
-                        .name(METRIC_PREFIX_PATH_SET + FSIZE)
-                        .buckets(configuredBuckets)
-                        .labelNames(LABEL_PATH_SET)
-                        .help("Path set specific file size distribution").create();
-                createPathSetStat = path -> new PathStats(path,
-                        new HistogramMetricAdapter(histogram.labels(path)),
-                        new SummaryMetricAdapter(pathSetConsumedFileSize.labels(path)));
-                pathSetFileSizeDistribution = histogram;
+                    .withoutExemplars()
+                    .help("Path set specific consumed file size and file count")
+                    .build();
+            pathSetFileSizeDistribution = createFileSizeMetric(
+                    config.isSkipFileDistributionForPathSetStats(),
+                    METRIC_PREFIX_PATH_SET + FSIZE,
+                    LABEL_PATH_SET,
+                    "Path set specific",
+                    configuredBuckets);
+            createPathSetStat = path -> new PathStats(path,
+                    pathSetFileSizeDistribution.labelValues(path),
+                    pathSetConsumedFileSize.labelValues(path));
+        }
+
+        private static StatefulMetric<DistributionDataPoint, ?> createFileSizeMetric(
+                boolean skipDistribution, String name, String labelName, String helpPrefix, double[] buckets) {
+            if (skipDistribution) {
+                return Summary.builder()
+                        .name(name)
+                        .labelNames(labelName)
+                        .withoutExemplars()
+                        .help(helpPrefix + " file size and file count")
+                        .build();
             }
+            return Histogram.builder()
+                    .name(name)
+                    .labelNames(labelName)
+                    .classicOnly()
+                    .classicUpperBounds(buckets)
+                    .withoutExemplars()
+                    .help(helpPrefix + " file size distribution")
+                    .build();
         }
 
         void finalizeMetrics() {
@@ -434,48 +398,48 @@ public class FsImageReporter {
                 }
             }
 
-            List<MetricFamilySamples> samples = new ArrayList<>();
-            collectUncached(samples);
-            cachedMetricFamilySamples = List.copyOf(samples);
+            List<MetricSnapshot> snapshots = new ArrayList<>();
+            collectUncached(snapshots);
+            cachedMetricSnapshots = List.copyOf(snapshots);
         }
 
-        private void collectUncached(List<MetricFamilySamples> mfs) {
-            overallFsMetrics.collect(mfs);
-            userFsMetrics.collect(mfs);
-            groupFsMetrics.collect(mfs);
+        private void collectUncached(List<MetricSnapshot> snapshots) {
+            overallFsMetrics.collect(snapshots);
+            userFsMetrics.collect(snapshots);
+            groupFsMetrics.collect(snapshots);
             if (hasPathStats()) {
-                pathFsMetrics.collect(mfs);
+                pathFsMetrics.collect(snapshots);
             }
             if (hasPathSetStats()) {
-                pathSetFsMetrics.collect(mfs);
+                pathSetFsMetrics.collect(snapshots);
             }
 
-            mfs.addAll(overallFileSizeDistribution.collect());
-            mfs.addAll(overallConsumedFileSizeDistribution.collect());
-            mfs.addAll(overallReplication.collect());
+            snapshots.add(overallFileSizeDistribution.collect());
+            snapshots.add(overallConsumedFileSizeDistribution.collect());
+            snapshots.add(overallReplication.collect());
 
-            mfs.addAll(groupFileSizeDistribution.collect());
-            mfs.addAll(groupConsumedFileSize.collect());
+            snapshots.add(groupFileSizeDistribution.collect());
+            snapshots.add(groupConsumedFileSize.collect());
 
-            mfs.addAll(userFileSizeDistribution.collect());
-            mfs.addAll(userConsumedFileSize.collect());
-            mfs.addAll(userReplication.collect());
+            snapshots.add(userFileSizeDistribution.collect());
+            snapshots.add(userConsumedFileSize.collect());
+            snapshots.add(userReplication.collect());
 
             if (hasPathStats()) {
-                mfs.addAll(pathFileSizeDistribution.collect());
-                mfs.addAll(pathConsumedFileSize.collect());
+                snapshots.add(pathFileSizeDistribution.collect());
+                snapshots.add(pathConsumedFileSize.collect());
             }
             if (hasPathSetStats()) {
-                mfs.addAll(pathSetFileSizeDistribution.collect());
-                mfs.addAll(pathSetConsumedFileSize.collect());
+                snapshots.add(pathSetFileSizeDistribution.collect());
+                snapshots.add(pathSetConsumedFileSize.collect());
             }
         }
 
-        public void collect(List<MetricFamilySamples> mfs) {
-            if (null == cachedMetricFamilySamples) {
+        public void collect(List<MetricSnapshot> snapshots) {
+            if (null == cachedMetricSnapshots) {
                 throw new IllegalStateException("Report metrics have not been finalized");
             }
-            mfs.addAll(cachedMetricFamilySamples);
+            snapshots.addAll(cachedMetricSnapshots);
         }
 
         boolean hasPathStats() {
@@ -585,7 +549,7 @@ public class FsImageReporter {
                 pathStats.sumDirectories.decrement();
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("Finished path stat for {} with {} total number of files in {}ms",
-                            p, pathStats.fileSize.count(),
+                            p, pathStats.fileSize.getCount(),
                             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pathStartNanos));
                 }
             } catch (IOException e) {
@@ -621,7 +585,7 @@ public class FsImageReporter {
             pathStats.sumDirectories.add(-expandedPaths.size());
             if (LOG.isDebugEnabled()) {
                 LOG.debug("Finished path set stat for {} with {} total number of files in {}ms",
-                        entry.getKey(), pathStats.fileSize.count(),
+                        entry.getKey(), pathStats.fileSize.getCount(),
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
             }
         } catch (IOException e) {

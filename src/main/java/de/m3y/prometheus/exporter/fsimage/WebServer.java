@@ -1,9 +1,9 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import io.prometheus.client.CollectorRegistry;
-import io.prometheus.client.Info;
-import io.prometheus.client.exporter.HTTPServer;
-import io.prometheus.client.hotspot.DefaultExports;
+import io.prometheus.metrics.core.metrics.Info;
+import io.prometheus.metrics.exporter.httpserver.HTTPServer;
+import io.prometheus.metrics.instrumentation.jvm.JvmMetrics;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.apache.log4j.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,32 +12,35 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetSocketAddress;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.apache.log4j.Logger.getRootLogger;
 
 public class WebServer {
     private static final Logger LOG = LoggerFactory.getLogger(WebServer.class);
+    private static final int HTTP_SERVER_THREADS = 10;
+    private static final int HTTP_SERVER_QUEUE_SIZE = 100;
 
-    static class HTTPServerWithCustomHandler extends HTTPServer {
+    private final PrometheusRegistry registry;
+    private HTTPServer httpServer;
+    private FsImageCollector fsImageCollector;
+    private final Info buildInfo = Info.builder()
+            .name("fsimage_exporter_build_info")
+            .help("Hadoop FSImage exporter build info")
+            .labelNames("appVersion", "buildTime", "buildScmVersion", "buildScmBranch")
+            .build();
+    private boolean buildInfoRegistered;
 
-        HTTPServerWithCustomHandler(InetSocketAddress addr) throws IOException {
-            super(addr, CollectorRegistry.defaultRegistry, false);
-        }
-
-        void replaceRootHandler(ConfigHttpHandler configHttpHandler) {
-            server.removeContext("/");
-            server.createContext("/", configHttpHandler);
-        }
+    public WebServer() {
+        this(PrometheusRegistry.defaultRegistry);
     }
 
-    private HTTPServerWithCustomHandler httpServer;
-    private FsImageCollector fsImageCollector;
-    private final Info buildInfo = Info.build()
-            .name("fsimage_exporter_build")
-            .help("Hadoop FSImage exporter build info")
-            .labelNames("appVersion", "buildTime", "buildScmVersion", "buildScmBranch").create();
-
+    WebServer(PrometheusRegistry registry) {
+        this.registry = registry;
+    }
 
     WebServer configure(Config config, String address, int port) throws IOException {
         if (null == config) {
@@ -50,28 +53,43 @@ public class WebServer {
         validatePort(port);
 
         // Exporter own JVM metrics
-        DefaultExports.initialize();
+        JvmMetrics.builder().register(registry);
 
         // Build info
-        buildInfo.labels(
+        buildInfo.setLabelValues(
                 BuildMetaInfo.INSTANCE.getVersion(),
                 BuildMetaInfo.INSTANCE.getBuildTimeStamp(),
                 BuildMetaInfo.INSTANCE.getBuildScmVersion(),
                 BuildMetaInfo.INSTANCE.getBuildScmBranch()
         );
-        buildInfo.register();
+        registry.register(buildInfo);
+        buildInfoRegistered = true;
 
-        // Configure HTTP server
-        InetSocketAddress inetAddress = new InetSocketAddress(address, port);
-        httpServer = new HTTPServerWithCustomHandler(inetAddress);
+        // Configure HTTP server with non-daemon threads so the JVM stays alive
+        ExecutorService executorService = new ThreadPoolExecutor(
+                HTTP_SERVER_THREADS,
+                HTTP_SERVER_THREADS,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(HTTP_SERVER_QUEUE_SIZE),
+                Thread.ofPlatform().daemon(false).name("prometheus-http-", 1).factory());
         try {
-            httpServer.replaceRootHandler(new ConfigHttpHandler(config));
-            LOG.info("FSImage exporter started and listening on http://{}:{}", inetAddress.getHostName(), httpServer.getPort());
+            httpServer = HTTPServer.builder()
+                    .hostname(address)
+                    .port(port)
+                    .registry(registry)
+                    .executorService(executorService)
+                    .defaultHandler(new ConfigHttpHandler(config))
+                    .buildAndStart();
+            LOG.info("FSImage exporter started and listening on http://{}:{}", address, httpServer.getPort());
 
             // Waits for parsed fsimage, so should run last after started HTTP server
             fsImageCollector = new FsImageCollector(config);
-            fsImageCollector.register();
-        } catch (RuntimeException | Error e) {
+            registry.register(fsImageCollector);
+        } catch (IOException | RuntimeException | Error e) {
+            if (null == httpServer) {
+                executorService.shutdown();
+            }
             stop();
             throw e;
         }
@@ -89,8 +107,16 @@ public class WebServer {
                 httpServer.close();
             }
         } finally {
-            if (null != fsImageCollector) {
-                fsImageCollector.shutdown();
+            try {
+                if (null != fsImageCollector) {
+                    registry.unregister(fsImageCollector);
+                    fsImageCollector.shutdown();
+                }
+            } finally {
+                if (buildInfoRegistered) {
+                    registry.unregister(buildInfo);
+                    buildInfoRegistered = false;
+                }
             }
         }
     }
