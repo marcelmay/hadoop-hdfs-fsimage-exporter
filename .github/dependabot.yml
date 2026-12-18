@@ -9,6 +9,7 @@ updates:
       default-days: 3
       exclude:
         - "de.m3y.hadoop.hdfs.hfsa:hfsa-lib"
+        - "de.m3y.prometheus.assertj:assertj-prometheus"
 
   - package-ecosystem: "github-actions"
     directory: "/"
