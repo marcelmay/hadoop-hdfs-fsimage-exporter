@@ -2,9 +2,9 @@ package de.m3y.prometheus.exporter.fsimage;
 
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,75 +16,79 @@ public class FsImageWatcherTest {
 
     @Test
     public void testFindLatestFSImageFile() throws IOException {
-        File tempDirectory = Files.createTempDirectory("findLatestFSImageFile").toFile();
-        tempDirectory.deleteOnExit();
+        Path tempDirectory = Files.createTempDirectory("findLatestFSImageFile");
+        tempDirectory.toFile().deleteOnExit();
 
         // Non-existent dir
-        try {
-            FsImageWatcher.findLatestFSImageFile(new File(tempDirectory, "non-existent"));
-            fail("Expected IllegalArgumentException");
-        } catch (IllegalArgumentException ex) {
-            // expected
-        }
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> FsImageWatcher.findLatestFSImageFile(tempDirectory.resolve("non-existent")))
+                .withMessageContaining("does not exist");
 
         // Empty dir
-        try {
-            FsImageWatcher.findLatestFSImageFile(tempDirectory);
-            fail("Expected IllegalStateException");
-        } catch (IllegalStateException ex) {
-            // expected
-        }
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> FsImageWatcher.findLatestFSImageFile(tempDirectory))
+                .withMessageContaining("No fsimage file(s) found");
 
-        final File file_1 = createTmpFile(tempDirectory, "fsimage_0000000001650677390");
-        assertEquals(file_1, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        final Path file1 = createTmpFile(tempDirectory, "fsimage_0000000001650677390");
+        assertEquals(file1, FsImageWatcher.findLatestFSImageFile(tempDirectory));
 
-        final File file_2 = createTmpFile(tempDirectory, "fsimage_0000000001650677391");
-        assertEquals(file_2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        // Regular file passed instead of directory
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> FsImageWatcher.findLatestFSImageFile(file1))
+                .withMessageContaining("is not a directory");
 
-        final File file_3 = createTmpFile(tempDirectory, "fsimage_1000000001650677391");
-        assertEquals(file_3, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        final Path file2 = createTmpFile(tempDirectory, "fsimage_0000000001650677391");
+        assertEquals(file2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+
+        final Path file3 = createTmpFile(tempDirectory, "fsimage_1000000001650677391");
+        assertEquals(file3, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+
+        // Directory matching pattern must be ignored
+        Path matchingSubDir = Files.createDirectory(tempDirectory.resolve("fsimage_9999999999999999999"));
+        matchingSubDir.toFile().deleteOnExit();
+        assertEquals(file3, FsImageWatcher.findLatestFSImageFile(tempDirectory));
     }
 
     @Test
     public void testFindLatestFSImageFileWhileCopying() throws IOException {
-        File tempDirectory = Files.createTempDirectory("findLatestFSImageFile").toFile();
-        tempDirectory.deleteOnExit();
+        Path tempDirectory = Files.createTempDirectory("findLatestFSImageFile");
+        tempDirectory.toFile().deleteOnExit();
 
         // Non-existent dir
-        try {
-            FsImageWatcher.findLatestFSImageFile(new File(tempDirectory, "non-existent"));
-            fail("Expected IllegalArgumentException");
-        } catch (IllegalArgumentException ex) {
-            // expected
-        }
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> FsImageWatcher.findLatestFSImageFile(tempDirectory.resolve("non-existent")));
 
         // Empty dir
-        try {
-            FsImageWatcher.findLatestFSImageFile(tempDirectory);
-            fail("Expected IllegalStateException");
-        } catch (IllegalStateException ex) {
-            // expected
-        }
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> FsImageWatcher.findLatestFSImageFile(tempDirectory));
 
-        final File file_1 = createTmpFile(tempDirectory, "fsimage_0000000001650677390");
-        assertEquals(file_1, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        final Path file1 = createTmpFile(tempDirectory, "fsimage_0000000001650677390");
+        assertEquals(file1, FsImageWatcher.findLatestFSImageFile(tempDirectory));
 
-        final File file_2 = createTmpFile(tempDirectory, "fsimage_0000000001650677391");
-        assertEquals(file_2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        final Path file2 = createTmpFile(tempDirectory, "fsimage_0000000001650677391");
+        assertEquals(file2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
 
-        final File file_3 = createTmpFile(tempDirectory, "fsimage_1000000001650677392._COPYING_");
-        assertEquals(file_2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
-        assertNotEquals(file_3, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        final Path file3 = createTmpFile(tempDirectory, "fsimage_1000000001650677392._COPYING_");
+        assertEquals(file2, FsImageWatcher.findLatestFSImageFile(tempDirectory));
+        assertNotEquals(file3, FsImageWatcher.findLatestFSImageFile(tempDirectory));
     }
 
     @Test
     public void testConstructorValidation() throws IOException {
-        File tempDirectory = Files.createTempDirectory("watcherValidation").toFile();
-        tempDirectory.deleteOnExit();
-        File regularFile = createTmpFile(tempDirectory, "not_a_dir");
+        Path tempDirectory = Files.createTempDirectory("watcherValidation");
+        tempDirectory.toFile().deleteOnExit();
+        Path regularFile = createTmpFile(tempDirectory, "not_a_dir");
 
         assertThatExceptionOfType(IllegalArgumentException.class)
-                .isThrownBy(() -> new FsImageWatcher(new File(tempDirectory, "non-existent"), f -> true))
+                .isThrownBy(() -> new FsImageWatcher(null, f -> true))
+                .withMessageContaining("must not be null");
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> new FsImageWatcher(tempDirectory, null))
+                .withMessageContaining("must not be null");
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> new FsImageWatcher(tempDirectory.resolve("non-existent"), f -> true))
                 .withMessageContaining("does not exist");
 
         assertThatExceptionOfType(IllegalArgumentException.class)
@@ -94,10 +98,10 @@ public class FsImageWatcherTest {
 
     @Test
     public void testRunDetectsChangesAndSkipsUnchanged() throws IOException {
-        File tempDirectory = Files.createTempDirectory("watcherRun").toFile();
-        tempDirectory.deleteOnExit();
+        Path tempDirectory = Files.createTempDirectory("watcherRun");
+        tempDirectory.toFile().deleteOnExit();
 
-        List<File> detected = new ArrayList<>();
+        List<Path> detected = new ArrayList<>();
         FsImageWatcher watcher = new FsImageWatcher(tempDirectory, detected::add);
 
         // Empty directory: no error thrown, no notification
@@ -105,7 +109,7 @@ public class FsImageWatcherTest {
         assertThat(detected).isEmpty();
 
         // First snapshot detected
-        File file1 = createTmpFile(tempDirectory, "fsimage_0001");
+        Path file1 = createTmpFile(tempDirectory, "fsimage_0001");
         watcher.run();
         assertThat(detected).containsExactly(file1);
 
@@ -114,18 +118,18 @@ public class FsImageWatcherTest {
         assertThat(detected).containsExactly(file1);
 
         // Newer snapshot detected
-        File file2 = createTmpFile(tempDirectory, "fsimage_0002");
+        Path file2 = createTmpFile(tempDirectory, "fsimage_0002");
         watcher.run();
         assertThat(detected).containsExactly(file1, file2);
     }
 
     @Test
     public void testRunRetriesWhenChangeHandlerReturnsFalse() throws IOException {
-        File tempDirectory = Files.createTempDirectory("watcherRetryFalse").toFile();
-        tempDirectory.deleteOnExit();
-        File file1 = createTmpFile(tempDirectory, "fsimage_0001");
+        Path tempDirectory = Files.createTempDirectory("watcherRetryFalse");
+        tempDirectory.toFile().deleteOnExit();
+        Path file1 = createTmpFile(tempDirectory, "fsimage_0001");
 
-        List<File> attempts = new ArrayList<>();
+        List<Path> attempts = new ArrayList<>();
         FsImageWatcher watcher = new FsImageWatcher(tempDirectory, file -> {
             attempts.add(file);
             return attempts.size() >= 2;
@@ -146,11 +150,11 @@ public class FsImageWatcherTest {
 
     @Test
     public void testRunCatchesUnexpectedExceptionAndRetries() throws IOException {
-        File tempDirectory = Files.createTempDirectory("watcherRetryException").toFile();
-        tempDirectory.deleteOnExit();
-        File file1 = createTmpFile(tempDirectory, "fsimage_0001");
+        Path tempDirectory = Files.createTempDirectory("watcherRetryException");
+        tempDirectory.toFile().deleteOnExit();
+        Path file1 = createTmpFile(tempDirectory, "fsimage_0001");
 
-        List<File> attempts = new ArrayList<>();
+        List<Path> attempts = new ArrayList<>();
         FsImageWatcher watcher = new FsImageWatcher(tempDirectory, file -> {
             attempts.add(file);
             if (attempts.size() == 1) {
@@ -172,10 +176,9 @@ public class FsImageWatcherTest {
         assertThat(attempts).containsExactly(file1, file1);
     }
 
-    private File createTmpFile(File tempDirectory, String fileName) throws IOException {
-        final File newFile = new File(tempDirectory, fileName);
-        assertTrue(newFile.createNewFile());
-        newFile.deleteOnExit();
+    private Path createTmpFile(Path tempDirectory, String fileName) throws IOException {
+        final Path newFile = Files.createFile(tempDirectory.resolve(fileName));
+        newFile.toFile().deleteOnExit();
         return newFile;
     }
 }

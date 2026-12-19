@@ -11,7 +11,6 @@ import org.openjdk.jmh.runner.options.Options;
 import org.openjdk.jmh.runner.options.OptionsBuilder;
 import org.yaml.snakeyaml.Yaml;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -19,6 +18,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -71,8 +72,8 @@ public class BenchmarkIT {
     }
 
     @Test
-    public void runMicroBenchMark() throws RunnerException {
-        new File("target/jmh-reports/").mkdirs();
+    public void runMicroBenchMark() throws IOException, RunnerException {
+        Files.createDirectories(Path.of("target/jmh-reports"));
         Options opt = new OptionsBuilder()
                 .include(getClass().getName())
                 .warmupIterations(2)

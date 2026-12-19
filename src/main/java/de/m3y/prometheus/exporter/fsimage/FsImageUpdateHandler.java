@@ -11,9 +11,11 @@ import io.prometheus.metrics.model.snapshots.Unit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
@@ -24,7 +26,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * Loads FSImage and computes metrics.
  * <p>
- * {@link FsImageWatcher} checks for FSImage file updates and triggers {@link FsImageUpdateHandler#onFsImageChange(File)}.
+ * {@link FsImageWatcher} checks for FSImage file updates and triggers {@link FsImageUpdateHandler#onFsImageChange(Path)}.
  */
 class FsImageUpdateHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageUpdateHandler.class);
@@ -110,11 +112,15 @@ class FsImageUpdateHandler {
         return hasError;
     }
 
-    boolean onFsImageChange(File fsImageFile) {
+    boolean onFsImageChange(Path fsImageFile) {
         lock.lock();
         try {
+            BasicFileAttributes attrs = Files.readAttributes(fsImageFile, BasicFileAttributes.class);
+            long fileSizeBytes = attrs.size();
+            long lastModifiedMillis = attrs.lastModifiedTime().toMillis();
+
             // Load new fsimage ...
-            FsImageData fsImageData = loadFsImage(fsImageFile);
+            FsImageData fsImageData = loadFsImage(fsImageFile, fileSizeBytes);
 
             // ... compute stats
             FsImageReporter.Report newReport;
@@ -126,8 +132,7 @@ class FsImageUpdateHandler {
             }
             report.set(newReport);
             lastLoadFailed = false;
-            metricLoadSize.set(fsImageFile.length());
-            long lastModifiedMillis = fsImageFile.lastModified();
+            metricLoadSize.set(fileSizeBytes);
             if (lastModifiedMillis > 0L) {
                 metricLoadFileMtime.set(Unit.millisToSeconds(lastModifiedMillis));
             }
@@ -146,8 +151,8 @@ class FsImageUpdateHandler {
         }
     }
 
-    private FsImageData loadFsImage(File fsImageFile) throws IOException {
-        try (RandomAccessFile raFile = new RandomAccessFile(fsImageFile, "r")) {
+    private FsImageData loadFsImage(Path fsImageFile, long fileSizeBytes) throws IOException {
+        try (RandomAccessFile raFile = new RandomAccessFile(fsImageFile.toFile(), "r")) {
             long startNanos = System.nanoTime();
             Timer timer = metricLoadDuration.startTimer();
             try {
@@ -155,8 +160,8 @@ class FsImageUpdateHandler {
                         .parallel().build()
                         .load(raFile);
                 if (LOGGER.isInfoEnabled()) {
-                    LOGGER.info("Loaded {} with {}MiB in {}ms", fsImageFile.getAbsoluteFile(),
-                            String.format("%.1f", fsImageFile.length() / 1024.0 / 1024.0),
+                    LOGGER.info("Loaded {} with {}MiB in {}ms", fsImageFile.toAbsolutePath(),
+                            String.format("%.1f", fileSizeBytes / 1024.0 / 1024.0),
                             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
                 }
                 return fsImageData;
@@ -174,7 +179,7 @@ class FsImageUpdateHandler {
      * interrupted.
      *
      * @return the current FSImage report, or null if no report is available yet or initial loading failed
-     * @see #onFsImageChange(File)
+     * @see #onFsImageChange(Path)
      */
     FsImageReporter.Report getFsImageReport() {
         FsImageReporter.Report currentReport = report.get();
@@ -232,9 +237,13 @@ class FsImageUpdateHandler {
         }
     }
 
-    static OptionalLong parseTxId(File fsImageFile) {
-        String name = fsImageFile.getName();
-        if (FsImageWatcher.FSImageFilenameFilter.FS_IMAGE_PATTERN.matcher(name).matches()) {
+    static OptionalLong parseTxId(Path fsImageFile) {
+        Path fileName = fsImageFile.getFileName();
+        if (null == fileName) {
+            return OptionalLong.empty();
+        }
+        String name = fileName.toString();
+        if (FsImageWatcher.FS_IMAGE_PATTERN.matcher(name).matches()) {
             try {
                 return OptionalLong.of(Long.parseLong(name.substring("fsimage_".length())));
             } catch (NumberFormatException e) {
