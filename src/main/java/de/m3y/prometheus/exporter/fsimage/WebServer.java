@@ -9,9 +9,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.yaml.snakeyaml.Yaml;
 
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -157,7 +158,7 @@ public class WebServer {
 
         int port = parsePort(args[1]);
         Config config;
-        try (FileInputStream reader = new FileInputStream(args[2])) {
+        try (InputStream reader = Files.newInputStream(Path.of(args[2]))) {
             config = loadConfig(reader);
         }
         WebServer webServer = new WebServer().configure(config, args[0], port);

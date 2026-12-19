@@ -10,7 +10,8 @@ import io.prometheus.metrics.model.snapshots.Unit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -61,10 +62,14 @@ public class FsImageCollector implements MultiCollector, AutoCloseable {
         }
         config.validate();
 
-        File fsImageDir = new File(config.getFsImagePath());
-        if (!fsImageDir.exists()) {
+        Path fsImageDir = Path.of(config.getFsImagePath());
+        if (!Files.exists(fsImageDir)) {
             throw new IllegalArgumentException("The directory for FSImage snapshots (fsImagePath) " +
-                    fsImageDir.getAbsolutePath() + " does not exist");
+                    fsImageDir.toAbsolutePath() + " does not exist");
+        }
+        if (!Files.isDirectory(fsImageDir)) {
+            throw new IllegalArgumentException("The directory for FSImage snapshots (fsImagePath) " +
+                    fsImageDir.toAbsolutePath() + " is not a directory");
         }
 
         fsImageReportUpdater = new FsImageUpdateHandler(config);

@@ -21,14 +21,14 @@ import org.openjdk.jmh.runner.options.OptionsBuilder;
 import org.openjdk.jmh.runner.options.TimeValue;
 import org.yaml.snakeyaml.Yaml;
 
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -74,8 +74,8 @@ public class FsImageReporterBenchmarkIT {
             fullConfig = loadConfig();
             overallOnlyConfig = copyWithoutPaths(fullConfig);
 
-            File fsImageFile = resolveFsImageFile(fullConfig);
-            try (RandomAccessFile raf = new RandomAccessFile(fsImageFile, "r")) {
+            Path fsImageFile = resolveFsImageFile(fullConfig);
+            try (RandomAccessFile raf = new RandomAccessFile(fsImageFile.toFile(), "r")) {
                 fsImageData = new FsImageLoader.Builder()
                         .parallel()
                         .build()
@@ -86,7 +86,7 @@ public class FsImageReporterBenchmarkIT {
         private static Config loadConfig() throws IOException {
             String configPath = System.getProperty(PROP_CONFIG);
             if (configPath != null && !configPath.isBlank()) {
-                try (Reader reader = new InputStreamReader(new FileInputStream(configPath), StandardCharsets.UTF_8)) {
+                try (Reader reader = Files.newBufferedReader(Path.of(configPath), StandardCharsets.UTF_8)) {
                     return new Yaml().loadAs(reader, Config.class);
                 }
             }
@@ -109,14 +109,14 @@ public class FsImageReporterBenchmarkIT {
             return copy;
         }
 
-        private static File resolveFsImageFile(Config config) {
+        private static Path resolveFsImageFile(Config config) throws IOException {
             String override = System.getProperty(PROP_FSIMAGE);
-            File path = new File((override != null && !override.isBlank()) ? override : config.getFsImagePath());
-            if (path.isDirectory()) {
+            Path path = Path.of((override != null && !override.isBlank()) ? override : config.getFsImagePath());
+            if (Files.isDirectory(path)) {
                 return FsImageWatcher.findLatestFSImageFile(path);
             }
-            if (!path.isFile()) {
-                throw new IllegalArgumentException("Configured FSImage does not exist: " + path.getAbsolutePath());
+            if (!Files.isRegularFile(path)) {
+                throw new IllegalArgumentException("Configured FSImage does not exist: " + path.toAbsolutePath());
             }
             return path;
         }
@@ -138,8 +138,8 @@ public class FsImageReporterBenchmarkIT {
     }
 
     @Test
-    public void runReportBenchmarks() throws RunnerException {
-        new File("target/jmh-reports/").mkdirs();
+    public void runReportBenchmarks() throws IOException, RunnerException {
+        Files.createDirectories(Path.of("target/jmh-reports"));
 
         int warmupIterations = Integer.getInteger(PROP_WARMUP_ITERATIONS, 2);
         int measurementIterations = Integer.getInteger(PROP_MEASUREMENT_ITERATIONS, 5);

@@ -3,92 +3,96 @@ package de.m3y.prometheus.exporter.fsimage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.FilenameFilter;
-import java.util.Arrays;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Watches fsimage for changes (filename version increment) and triggers update handler function.
  */
 public class FsImageWatcher implements Runnable {
     private static final Logger LOGGER = LoggerFactory.getLogger(FsImageWatcher.class);
-    private final File fsImageDir;
-    private File latestFsImageFile;
-    private final Predicate<File> changeHandler;
-
-    /**
-     * Filters fsimage names.
-     */
-    static class FSImageFilenameFilter implements FilenameFilter {
-        static final Pattern FS_IMAGE_PATTERN = Pattern.compile("fsimage_\\d+");
-
-        @Override
-        public boolean accept(File dir, String name) {
-            return FS_IMAGE_PATTERN.matcher(name).matches();
-        }
-    }
-
-    static final FilenameFilter FSIMAGE_FILTER = new FSImageFilenameFilter();
+    static final Pattern FS_IMAGE_PATTERN = Pattern.compile("fsimage_\\d+");
 
     /**
      * Sorts descending by file name.
-     * Pattern is 'fsimage_<ZERO-PREFIXED-FIXED-LENGTH-NUMBER>'.
-     * @see FSImageFilenameFilter#FS_IMAGE_PATTERN
+     * Pattern is 'fsimage_&lt;ZERO-PREFIXED-FIXED-LENGTH-NUMBER&gt;'.
+     *
+     * @see #FS_IMAGE_PATTERN
      */
-    static final Comparator<File> FSIMAGE_FILENAME_COMPARATOR = (o1, o2) -> o2.getName().compareTo(o1.getName());
+    static final Comparator<Path> FSIMAGE_FILENAME_COMPARATOR =
+            Comparator.comparing((Path path) -> path.getFileName().toString()).reversed();
 
-    public FsImageWatcher(File fsImageDir, Predicate<File> changeHandler) {
+    private final Path fsImageDir;
+    private Path latestFsImageFile;
+    private final Predicate<Path> changeHandler;
+
+    public FsImageWatcher(Path fsImageDir, Predicate<Path> changeHandler) {
+        if (null == fsImageDir) {
+            throw new IllegalArgumentException("fsImageDir must not be null");
+        }
+        if (null == changeHandler) {
+            throw new IllegalArgumentException("changeHandler must not be null");
+        }
+        if (!Files.exists(fsImageDir)) {
+            throw new IllegalArgumentException(fsImageDir.toAbsolutePath() + " does not exist");
+        }
+        if (!Files.isDirectory(fsImageDir)) {
+            throw new IllegalArgumentException(fsImageDir.toAbsolutePath() + " is not a directory");
+        }
+
         this.changeHandler = changeHandler;
         this.fsImageDir = fsImageDir;
-
-        if (!fsImageDir.exists()) {
-            throw new IllegalArgumentException(fsImageDir.getAbsolutePath() + " does not exist");
-        }
-
-        if (!fsImageDir.isDirectory()) {
-            throw new IllegalArgumentException(fsImageDir.getAbsolutePath() + " is not a directory");
-        }
     }
 
     @Override
     public void run() {
         try {
-            File fsImageFile = findLatestFSImageFile(fsImageDir);
+            Path fsImageFile = findLatestFSImageFile(fsImageDir);
             if (!fsImageFile.equals(latestFsImageFile)) {
                 LOGGER.debug("Detected changes (old={}, new={})",
-                        null == latestFsImageFile ? "" : latestFsImageFile.getAbsoluteFile(),
-                        fsImageFile.getAbsoluteFile());
+                        null == latestFsImageFile ? "" : latestFsImageFile.toAbsolutePath(),
+                        fsImageFile.toAbsolutePath());
                 // Notify and only record as latest on success so transient failures are retried
                 if (changeHandler.test(fsImageFile)) {
                     latestFsImageFile = fsImageFile;
                 }
             } else {
-                LOGGER.debug("Skipping previously discovered {}", fsImageFile.getAbsoluteFile());
+                LOGGER.debug("Skipping previously discovered {}", fsImageFile.toAbsolutePath());
             }
         } catch (IllegalArgumentException | IllegalStateException ex) {
             LOGGER.warn("Can not detect fsimage file : {}", ex.getMessage());
         } catch (Exception ex) {
-            LOGGER.error("Unexpected error while watching fsimage directory {}", fsImageDir.getAbsolutePath(), ex);
+            LOGGER.error("Unexpected error while watching fsimage directory {}", fsImageDir.toAbsolutePath(), ex);
         }
     }
 
-    static File findLatestFSImageFile(File fsImageDir) {
-        // Check dir
-        if (!fsImageDir.exists()) {
-            throw new IllegalArgumentException("Directory " + fsImageDir.getAbsolutePath() + " for fsimage files does not exist");
+    static Path findLatestFSImageFile(Path fsImageDir) throws IOException {
+        if (!Files.exists(fsImageDir)) {
+            throw new IllegalArgumentException("Directory " + fsImageDir.toAbsolutePath() + " for fsimage files does not exist");
+        }
+        if (!Files.isDirectory(fsImageDir)) {
+            throw new IllegalArgumentException("Path " + fsImageDir.toAbsolutePath() + " for fsimage files is not a directory");
         }
 
-        final File[] files = fsImageDir.listFiles(FSIMAGE_FILTER);
-        if (null == files || files.length == 0) {
-            throw new IllegalStateException("No fsimage file(s) found in " + fsImageDir.getAbsolutePath()
-                    + " matching pattern " + FsImageWatcher.FSImageFilenameFilter.FS_IMAGE_PATTERN);
+        try (Stream<Path> files = Files.list(fsImageDir)) {
+            return files
+                    .filter(FsImageWatcher::isFsImageFile)
+                    .min(FSIMAGE_FILENAME_COMPARATOR)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "No fsimage file(s) found in " + fsImageDir.toAbsolutePath()
+                                    + " matching pattern " + FS_IMAGE_PATTERN));
         }
+    }
 
-        Arrays.sort(files, FSIMAGE_FILENAME_COMPARATOR);
-
-        return files[0];  // Youngest fsimage with the highest increment counter
+    private static boolean isFsImageFile(Path path) {
+        Path fileName = path.getFileName();
+        return null != fileName
+                && Files.isRegularFile(path)
+                && FS_IMAGE_PATTERN.matcher(fileName.toString()).matches();
     }
 }

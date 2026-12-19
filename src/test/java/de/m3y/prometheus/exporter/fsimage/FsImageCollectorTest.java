@@ -4,9 +4,9 @@ import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 import io.prometheus.metrics.model.snapshots.Unit;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
 
@@ -146,18 +146,24 @@ public class FsImageCollectorTest {
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> new FsImageCollector(nonExistentConfig))
                 .withMessageContaining("does not exist");
+
+        Config regularFileConfig = new Config();
+        regularFileConfig.setFsImagePath("src/test/resources/fsimage_0001");
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> new FsImageCollector(regularFileConfig))
+                .withMessageContaining("is not a directory");
     }
 
     @Test(timeout = 5000L)
     public void testCollectWhenInitialLoadFails() throws IOException {
-        File tempDir = Files.createTempDirectory("collectorInitialFail").toFile();
-        tempDir.deleteOnExit();
-        File corruptFsImage = new File(tempDir, "fsimage_0001");
-        corruptFsImage.deleteOnExit();
-        Files.writeString(corruptFsImage.toPath(), "corrupt-fsimage-content");
+        Path tempDir = Files.createTempDirectory("collectorInitialFail");
+        tempDir.toFile().deleteOnExit();
+        Path corruptFsImage = tempDir.resolve("fsimage_0001");
+        corruptFsImage.toFile().deleteOnExit();
+        Files.writeString(corruptFsImage, "corrupt-fsimage-content");
 
         Config config = new Config();
-        config.setFsImagePath(tempDir.getAbsolutePath());
+        config.setFsImagePath(tempDir.toAbsolutePath().toString());
         try (FsImageCollector fsImageCollector = new FsImageCollector(config)) {
             final MetricSnapshots snapshots = fsImageCollector.collect();
 

@@ -1,8 +1,8 @@
 package de.m3y.prometheus.exporter.fsimage;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class FsImageReportUpdaterTest {
 
     @Test(timeout = 1000L)
-    public void testGetReportWhenFileChanges() throws ExecutionException, InterruptedException {
+    public void testGetReportWhenFileChanges() throws ExecutionException, InterruptedException, IOException {
         Config config = new Config();
         FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
 
@@ -40,7 +40,8 @@ public class FsImageReportUpdaterTest {
             assertThat(submit.isDone()).isFalse();
 
             // Trigger report generation
-            final File fsImageFile = new File("src/test/resources/fsimage_0001");
+            final Path fsImageFile = Path.of("src/test/resources/fsimage_0001");
+            double expectedMtimeSeconds = Unit.millisToSeconds(Files.getLastModifiedTime(fsImageFile).toMillis());
             double beforeLoadSeconds = Unit.millisToSeconds(System.currentTimeMillis());
             fsImageReportUpdater.onFsImageChange(fsImageFile);
             double afterLoadSeconds = Unit.millisToSeconds(System.currentTimeMillis());
@@ -60,7 +61,7 @@ public class FsImageReportUpdaterTest {
                     .metric("fsimage_last_load_timestamp_seconds", m -> m.hasTypeOfGauge()
                             .hasValue(da -> da.isBetween(beforeLoadSeconds, afterLoadSeconds)))
                     .metric("fsimage_load_file_mtime_seconds", m -> m.hasTypeOfGauge()
-                            .hasValue(Unit.millisToSeconds(fsImageFile.lastModified())))
+                            .hasValue(expectedMtimeSeconds))
                     .metric("fsimage_load_txid", m -> m.hasTypeOfGauge()
                             .hasValue(1.0))
                     .metric("fsimage_load_file_size_bytes", m -> m.hasTypeOfGauge()
@@ -73,7 +74,8 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         FsImageUpdateHandler fsImageReportUpdater = new FsImageUpdateHandler(config);
 
-        final File validFsImage = new File("src/test/resources/fsimage_0001");
+        final Path validFsImage = Path.of("src/test/resources/fsimage_0001");
+        double expectedMtimeSeconds = Unit.millisToSeconds(Files.getLastModifiedTime(validFsImage).toMillis());
         assertThat(fsImageReportUpdater.onFsImageChange(validFsImage)).isTrue();
 
         List<MetricSnapshot> initialSnapshots = new ArrayList<>();
@@ -82,11 +84,11 @@ public class FsImageReportUpdaterTest {
                 .getDataPoints().getFirst().getValue();
 
         // Trigger a failing load with an invalid FSImage file
-        File tempDir = Files.createTempDirectory("fsimage_corrupt").toFile();
-        tempDir.deleteOnExit();
-        File corruptFsImage = new File(tempDir, "fsimage_9999");
-        corruptFsImage.deleteOnExit();
-        Files.writeString(corruptFsImage.toPath(), "not-a-valid-fsimage");
+        Path tempDir = Files.createTempDirectory("fsimage_corrupt");
+        tempDir.toFile().deleteOnExit();
+        Path corruptFsImage = tempDir.resolve("fsimage_9999");
+        corruptFsImage.toFile().deleteOnExit();
+        Files.writeString(corruptFsImage, "not-a-valid-fsimage");
 
         assertThat(fsImageReportUpdater.onFsImageChange(corruptFsImage)).isFalse();
 
@@ -100,7 +102,7 @@ public class FsImageReportUpdaterTest {
                 .metric("fsimage_last_load_timestamp_seconds", m -> m.hasTypeOfGauge()
                         .hasValue(initialLastLoadTimestamp))
                 .metric("fsimage_load_file_mtime_seconds", m -> m.hasTypeOfGauge()
-                        .hasValue(Unit.millisToSeconds(validFsImage.lastModified())))
+                        .hasValue(expectedMtimeSeconds))
                 .metric("fsimage_load_txid", m -> m.hasTypeOfGauge()
                         .hasValue(1.0))
                 .metric("fsimage_load_file_size_bytes", m -> m.hasTypeOfGauge()
@@ -112,11 +114,11 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config, 5, TimeUnit.SECONDS);
 
-        File tempDir = Files.createTempDirectory("fsimage_initial_fail").toFile();
-        tempDir.deleteOnExit();
-        File corruptFsImage = new File(tempDir, "fsimage_0001");
-        corruptFsImage.deleteOnExit();
-        Files.writeString(corruptFsImage.toPath(), "not-a-valid-fsimage");
+        Path tempDir = Files.createTempDirectory("fsimage_initial_fail");
+        tempDir.toFile().deleteOnExit();
+        Path corruptFsImage = tempDir.resolve("fsimage_0001");
+        corruptFsImage.toFile().deleteOnExit();
+        Files.writeString(corruptFsImage, "not-a-valid-fsimage");
 
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
             Future<FsImageReporter.Report> waitingScrape = executor.submit(handler::getFsImageReport);
@@ -136,7 +138,7 @@ public class FsImageReportUpdaterTest {
                         .hasValue(1.0));
 
         // Recovery on subsequent valid load
-        File validFsImage = new File("src/test/resources/fsimage_0001");
+        Path validFsImage = Path.of("src/test/resources/fsimage_0001");
         assertThat(handler.onFsImageChange(validFsImage)).isTrue();
 
         List<MetricSnapshot> recoveredSnapshots = new ArrayList<>();
@@ -220,7 +222,7 @@ public class FsImageReportUpdaterTest {
                 "setB", List.of("/datalake/asset2")
         ));
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
-        File fsImage = new File("src/test/resources/fsimage_0001");
+        Path fsImage = Path.of("src/test/resources/fsimage_0001");
 
         // Initial load has both paths and both path sets
         assertThat(handler.onFsImageChange(fsImage)).isTrue();
@@ -281,7 +283,7 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         config.setPaths(Set.of("/datalake/asset1"));
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
-        File fsImage = new File("src/test/resources/fsimage_0001");
+        Path fsImage = Path.of("src/test/resources/fsimage_0001");
         assertThat(handler.onFsImageChange(fsImage)).isTrue();
 
         AtomicBoolean running = new AtomicBoolean(true);
@@ -334,9 +336,10 @@ public class FsImageReportUpdaterTest {
 
     @Test
     public void testParseTxId() {
-        assertThat(FsImageUpdateHandler.parseTxId(new File("fsimage_0001"))).hasValue(1L);
-        assertThat(FsImageUpdateHandler.parseTxId(new File("/tmp/fsimage_0000000001650677390"))).hasValue(1650677390L);
-        assertThat(FsImageUpdateHandler.parseTxId(new File("fsimage_0001._COPYING_"))).isEmpty();
-        assertThat(FsImageUpdateHandler.parseTxId(new File("not_an_fsimage"))).isEmpty();
+        assertThat(FsImageUpdateHandler.parseTxId(Path.of("fsimage_0001"))).hasValue(1L);
+        assertThat(FsImageUpdateHandler.parseTxId(Path.of("/tmp/fsimage_0000000001650677390"))).hasValue(1650677390L);
+        assertThat(FsImageUpdateHandler.parseTxId(Path.of("fsimage_0001._COPYING_"))).isEmpty();
+        assertThat(FsImageUpdateHandler.parseTxId(Path.of("not_an_fsimage"))).isEmpty();
+        assertThat(FsImageUpdateHandler.parseTxId(Path.of("/"))).isEmpty();
     }
 }
