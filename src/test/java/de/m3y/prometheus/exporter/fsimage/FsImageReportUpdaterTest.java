@@ -3,6 +3,8 @@ package de.m3y.prometheus.exporter.fsimage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -160,6 +162,14 @@ public class FsImageReportUpdaterTest {
         assertThat(handler.collectFsImageSnapshots(snapshots)).isTrue();
         assertThat(new MetricSnapshots(snapshots))
                 .metric("fsimage_load_errors", m -> m.hasTypeOfCounter()
+                        .hasValue(0.0))
+                .metric("fsimage_load_file_size_bytes", m -> m.hasTypeOfGauge()
+                        .hasValue(0.0))
+                .metric("fsimage_last_load_timestamp_seconds", m -> m.hasTypeOfGauge()
+                        .hasValue(0.0))
+                .metric("fsimage_load_file_mtime_seconds", m -> m.hasTypeOfGauge()
+                        .hasValue(0.0))
+                .metric("fsimage_load_txid", m -> m.hasTypeOfGauge()
                         .hasValue(0.0));
     }
 
@@ -283,8 +293,19 @@ public class FsImageReportUpdaterTest {
         Config config = new Config();
         config.setPaths(Set.of("/datalake/asset1"));
         FsImageUpdateHandler handler = new FsImageUpdateHandler(config);
-        Path fsImage = Path.of("src/test/resources/fsimage_0001");
-        assertThat(handler.onFsImageChange(fsImage)).isTrue();
+        Path fsImage1 = Path.of("src/test/resources/fsimage_0001");
+        double mtime1Seconds = Unit.millisToSeconds(Files.getLastModifiedTime(fsImage1).toMillis());
+
+        Path tempDir = Files.createTempDirectory("fsimage_concurrent_reload");
+        tempDir.toFile().deleteOnExit();
+        Path fsImage2 = tempDir.resolve("fsimage_0002");
+        fsImage2.toFile().deleteOnExit();
+        Files.copy(fsImage1, fsImage2);
+        Instant distinctMtime = Instant.ofEpochSecond(1_700_000_000L);
+        Files.setLastModifiedTime(fsImage2, FileTime.from(distinctMtime));
+        double mtime2Seconds = Unit.millisToSeconds(Files.getLastModifiedTime(fsImage2).toMillis());
+
+        assertThat(handler.onFsImageChange(fsImage1)).isTrue();
 
         AtomicBoolean running = new AtomicBoolean(true);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -305,6 +326,18 @@ public class FsImageReportUpdaterTest {
                             assertThat(dirPaths).isEqualTo(fsizePaths);
                             assertThat(blockPaths).isEqualTo(fsizePaths);
                             assertThat(linkPaths).isEqualTo(fsizePaths);
+
+                            double txId = gaugeValue(snapshots, "fsimage_load_txid");
+                            double mtimeSeconds = gaugeValue(snapshots, "fsimage_load_file_mtime_seconds");
+                            if (txId == 1.0) {
+                                assertThat(dirPaths).containsExactly("/datalake/asset1");
+                                assertThat(mtimeSeconds).isEqualTo(mtime1Seconds);
+                            } else if (txId == 2.0) {
+                                assertThat(dirPaths).containsExactlyInAnyOrder("/datalake/asset2", "/datalake/asset3");
+                                assertThat(mtimeSeconds).isEqualTo(mtime2Seconds);
+                            } else {
+                                throw new AssertionError("Unexpected txId: " + txId);
+                            }
                         } catch (Throwable t) {
                             failure.compareAndSet(null, t);
                         }
@@ -313,10 +346,13 @@ public class FsImageReportUpdaterTest {
             }
 
             for (int i = 0; i < 10; i++) {
-                config.setPaths(i % 2 == 0
-                        ? Set.of("/datalake/asset2", "/datalake/asset3")
-                        : Set.of("/datalake/asset1"));
-                assertThat(handler.onFsImageChange(fsImage)).isTrue();
+                if (i % 2 == 0) {
+                    config.setPaths(Set.of("/datalake/asset2", "/datalake/asset3"));
+                    assertThat(handler.onFsImageChange(fsImage2)).isTrue();
+                } else {
+                    config.setPaths(Set.of("/datalake/asset1"));
+                    assertThat(handler.onFsImageChange(fsImage1)).isTrue();
+                }
             }
 
             running.set(false);
@@ -326,6 +362,11 @@ public class FsImageReportUpdaterTest {
         }
 
         assertThat(failure.get()).isNull();
+    }
+
+    private static double gaugeValue(List<MetricSnapshot> snapshots, String metricName) {
+        return ((GaugeSnapshot) getMetricSnapshot(snapshots, metricName))
+                .getDataPoints().getFirst().getValue();
     }
 
     private static Set<String> sampleLabelValues(List<MetricSnapshot> snapshots, String metricName) {
